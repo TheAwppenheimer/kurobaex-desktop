@@ -5,8 +5,9 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Feature | Status |
 | --- | --- |
 | Dark and light built-in themes | 2: main colors only, not yet tried by a person |
-| 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works; no auto refresh, unseen marks or sorting |
+| 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works, with automatic refresh, unseen marks, deleted posts kept, reading place remembered |
 | Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
+| Search in a thread, thread menu | 2: marks and steps through results; no filter mode, archive, download or hidden posts |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
 | Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |

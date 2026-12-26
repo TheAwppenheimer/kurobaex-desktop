@@ -14,3 +14,4 @@
 - Milestone 3 started: tabs, quote popups, links, catalog layouts.
 - User described the original's viewer, history panel and tablet layout. Rebuilt all three from the source code: viewer controls over the video, history panel behind the menu button, board tabs, 1/3 and 2/3 split. Videos are now drawn by the app (agreed with the user, who was told it may cost some smoothness).
 - At the user's request: menu and title bars merged into the top bar, back button to the board list, visible and remembered divider, thumbnails 75% larger (adjustable), shorter swipe, neighbouring files kept loaded, thread follows the viewer.
+- Automatic refresh with KurobaEx's waiting times (20 s to 5 min, longer for huge threads), asking the site only for changes; unseen marks; reading place kept for 60 days; thread search and menu. Checked with a small local server whose thread changes.

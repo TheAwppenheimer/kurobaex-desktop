@@ -97,7 +97,7 @@ fun CatalogCard(
 }
 
 /** How long the mark beside a new post takes to fade once the post is on screen. */
-private const val FADE_MS = 3_000
+private const val FADE_MS = 4_000
 
 /** A post in a thread or a quote popup, with clickable quotes and links. */
 @Composable

@@ -11,7 +11,7 @@ An unofficial Windows 10/11 port of [KurobaEx](https://github.com/K1rakishou/Kur
 - A settings database and a log file in `%LOCALAPPDATA%\KurobaExDesktop`
 
 ## Shortcuts
-F5 refresh, Ctrl+W close tab, Ctrl+Tab next tab, Ctrl+, settings, Ctrl+B history and menu, Ctrl+plus/minus/0 zoom, Ctrl+T theme.
+F5 refresh, Ctrl+F search the thread, Ctrl+Shift+F search the board, Ctrl+W close tab, Ctrl+Tab next tab, Ctrl+, settings, Ctrl+B history and menu, Ctrl+plus/minus/0 zoom, Ctrl+T theme.
 
 In the media viewer: drag sideways or use Left/Right for the previous or next file, click to hide the controls, Space pause, M sound, Up/Down volume, Shift+Left/Right skip 5 seconds, Esc close.
 

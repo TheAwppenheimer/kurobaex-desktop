@@ -18,6 +18,6 @@ Video: files are downloaded through the app first, so the proxy always applies. 
 
 Window: `TitleBar.kt` removes only the bar Windows draws and keeps the window a normal one, so snapping and edge resizing still work. If that fails, the normal bar stays.
 
-Data: settings and navigation history are in one Room database, version 2. `DatabaseTest` checks the update from version 1.
+Data: settings and navigation history and reading places are in one Room database, version 3. `DatabaseTest` checks the update from version 1.
 
 Browser checks: `browser-helper` is a small C# program using WebView2, the Edge engine in Windows. It runs only when needed and passes that site's cookies and browser name back over a private pipe. The app keeps them in memory only; WebView2 keeps its own profile in `browser-profile` inside the data folder.
