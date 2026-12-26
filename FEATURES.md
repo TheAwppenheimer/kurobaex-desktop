@@ -1,0 +1,29 @@
+# Feature parity with KurobaEx v1.3.47
+
+Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" requires a successful build and a test on Windows, so nothing is 1 yet.
+
+| Feature | Status |
+| --- | --- |
+| Dark and light built-in themes | 2: main colors only, untested |
+| Theme editor, gallery, holiday themes | 3 |
+| Proxies | 2: one global proxy, no login, untested |
+| Split layout with resizable panes | 2: empty panes, untested |
+| DNS-over-HTTPS, custom user agent | 3 |
+| Sites: 4chan, Dvach, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 3 |
+| Archives: ArchivedMoe, ArchiveOfSins, B4k, DesuArchive, Fireden, 4plebs, Warosu | 3 |
+| Sites and archives marked dead in the original README | Left out (approved 26 Dec 2026) |
+| Site and board setup; catalog list, grid and staggered layouts | 3 |
+| Thread view, reply chains, quote popups, scrollbar post map | 3 |
+| Tabs, history, pinning, auto refresh, unseen marks, scroll memory | 3 |
+| Prefetching; YouTube, SoundCloud, Streamable titles and durations | 3 |
+| Search (thread, catalog, global), composite catalogs, board archive, open by link | 3 |
+| Bookmarks, notifications, groups with automatic grouping | 3 |
+| Filters, filter watcher, hidden/removed/saved posts, last-page warnings | 3 |
+| Media viewer, albums, mpv, sound posts (play and create) | 3 |
+| Download queue, retry, duplicates; thread downloader and export (HTML, JSON, media) | 3 |
+| Cache limits, image search, Third Eye | 3 |
+| Replies, new threads, queue, attachments, re-encoding, Catbox upload | 3 |
+| Captchas, proof-of-work, 2captcha, passcode login, email verification | 3 |
+| Delete and report posts | 3 |
+| Settings, backup import/export, updates, changelog, licenses, logs, bug reports | 2: log file only |
+| Volume-key scrolling, vibration, phone and slide layouts | 4: replaced by keyboard, mouse and panes |

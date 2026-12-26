@@ -1,0 +1,46 @@
+// Color values ported from KurobaEx (core-themes: Kuroneko.kt, Shironeko.kt).
+// https://github.com/K1rakishou/Kuroba-Experimental - GPLv3
+package kurobaex.core
+
+/** Colors are stored as ARGB, the same layout Android uses. */
+data class KurobaTheme(
+    val name: String,
+    val isLight: Boolean,
+    val accent: Long,
+    val primary: Long,
+    val back: Long,
+    val backSecondary: Long,
+    val error: Long,
+    val textPrimary: Long,
+    val textSecondary: Long,
+    val textHint: Long,
+    val divider: Long,
+)
+
+/** Parses "#rrggbb" (fully opaque) or "#aarrggbb". */
+fun parseColor(hex: String): Long {
+    require(hex.startsWith("#") && (hex.length == 7 || hex.length == 9)) { "Bad color: $hex" }
+    val value = hex.substring(1).toLong(16)
+    return if (hex.length == 7) value or 0xFF000000L else value
+}
+
+object Themes {
+    val Kuroneko = KurobaTheme(
+        name = "Kuroneko", isLight = false,
+        accent = parseColor("#e0224e"), primary = parseColor("#090909"),
+        back = parseColor("#212121"), backSecondary = parseColor("#171717"),
+        error = parseColor("#ff4444"), textPrimary = parseColor("#aeaed6"),
+        textSecondary = parseColor("#8c8ca1"), textHint = parseColor("#7b7b85"),
+        divider = parseColor("#1effffff"),
+    )
+    val Shironeko = KurobaTheme(
+        name = "Shironeko", isLight = true,
+        accent = parseColor("#b01a3e"), primary = parseColor("#c8c5e8"),
+        back = parseColor("#EEF2FF"), backSecondary = parseColor("#dbd8f5"),
+        error = parseColor("#ff4444"), textPrimary = parseColor("#1b1b4a"),
+        textSecondary = parseColor("#42427d"), textHint = parseColor("#5b5b82"),
+        divider = parseColor("#dbdbdb"),
+    )
+
+    fun byName(name: String?): KurobaTheme = if (name == Shironeko.name) Shironeko else Kuroneko
+}
