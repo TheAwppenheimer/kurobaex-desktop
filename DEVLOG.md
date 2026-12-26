@@ -7,3 +7,4 @@
 - Added a portable version at the user's request.
 - User ran the connection test on their PC: 4chan reported 77 boards.
 - Trial: copied KurobaEx core-parser. Two files needed Android logging removed; its 11 tests pass.
+- Adapted the 4chan reader into the `sites` module with simplified data models; added board list, catalog, thread and thumbnails.

@@ -16,6 +16,6 @@
 - [x] Connection test works on the user's PC (26 Dec 2026)
 - [ ] Check themes, side panel and portable use on that PC
 - [x] Trial: reuse KurobaEx's HTML parser (`parser` module)
-- [ ] Trial: reuse one KurobaEx site engine (needs its data models)
+- [x] Trial: reuse one KurobaEx site engine (4chan reading; data models simplified)
 - [ ] Trial: mpv video inside the window
 - [ ] Trial: browser window for security checks

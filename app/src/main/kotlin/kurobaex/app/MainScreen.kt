@@ -52,6 +52,7 @@ fun MainScreen(
     section: Section,
     drawerOpen: Boolean,
     proxy: ProxyConfig?,
+    browser: Browser,
     onSection: (Section) -> Unit,
     onToggleTheme: () -> Unit,
     onProxy: (ProxyConfig?) -> Unit,
@@ -75,7 +76,7 @@ fun MainScreen(
                 if (section == Section.SETTINGS) {
                     SettingsPane(theme, proxy, onToggleTheme, onProxy)
                 } else {
-                    SplitPanes(theme, section)
+                    SplitPanes(theme, section, browser)
                 }
             }
         }
@@ -98,7 +99,7 @@ private fun SideDrawer(theme: KurobaTheme, current: Section, onSection: (Section
 
 /** Catalog on the left, thread on the right, with a divider that can be dragged. */
 @Composable
-private fun SplitPanes(theme: KurobaTheme, section: Section) {
+private fun SplitPanes(theme: KurobaTheme, section: Section, browser: Browser) {
     var fraction by remember { mutableStateOf(0.4f) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -106,7 +107,9 @@ private fun SplitPanes(theme: KurobaTheme, section: Section) {
         val totalPixels = with(LocalDensity.current) { total.toPx() }
 
         Row(Modifier.fillMaxSize()) {
-            Placeholder(theme, "${section.title}: not built yet", Modifier.width(total * fraction))
+            val left = Modifier.width(total * fraction)
+            if (section == Section.BOARDS) CatalogPane(theme, browser, left)
+            else Placeholder(theme, "${section.title}: not built yet", left)
             Box(
                 Modifier.width(6.dp).fillMaxHeight().background(Color(theme.divider))
                     .draggable(
@@ -116,7 +119,7 @@ private fun SplitPanes(theme: KurobaTheme, section: Section) {
                         },
                     ),
             )
-            Placeholder(theme, "Thread view: not built yet", Modifier.weight(1f))
+            ThreadPane(theme, browser, Modifier.weight(1f))
         }
     }
 }

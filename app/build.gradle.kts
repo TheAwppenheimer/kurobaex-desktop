@@ -11,6 +11,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":sites"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")

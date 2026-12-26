@@ -63,6 +63,8 @@ fun main(args: Array<String>) {
         var drawerOpen by remember { mutableStateOf(true) }
         val scope = rememberCoroutineScope()
 
+        val browser = remember { Browser(scope) { proxy }.also { it.loadBoards() } }
+
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
             scope.launch { dao.put(SettingEntity("theme", theme.name)) }
@@ -79,6 +81,7 @@ fun main(args: Array<String>) {
                     Item("Exit", onClick = ::exitApplication)
                 }
                 Menu("View", mnemonic = 'V') {
+                    Item("Refresh", shortcut = KeyShortcut(Key.F5)) { browser.refresh() }
                     Item("Show or hide the side panel", shortcut = KeyShortcut(Key.B, ctrl = true)) {
                         drawerOpen = !drawerOpen
                     }
@@ -91,6 +94,7 @@ fun main(args: Array<String>) {
                 section = section,
                 drawerOpen = drawerOpen,
                 proxy = proxy,
+                browser = browser,
                 onSection = { section = it },
                 onToggleTheme = ::toggleTheme,
                 onProxy = { newProxy ->

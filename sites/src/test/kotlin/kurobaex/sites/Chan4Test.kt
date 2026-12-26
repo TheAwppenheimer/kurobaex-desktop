@@ -1,0 +1,51 @@
+package kurobaex.sites
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+// Sample data written for these tests, in the shape of 4chan's public JSON.
+class Chan4Test {
+    private val board = Board("g", "Technology", true, -1)
+
+    @Test
+    fun readsBoards() {
+        val json = """{"boards":[{"board":"g","title":"Technology","ws_board":1,"cooldowns":{"threads":600}}],"troll_flags":{}}"""
+        assertEquals(listOf(board), Chan4.readBoards(json.reader()))
+    }
+
+    @Test
+    fun readsCatalogAcrossPages() {
+        val json = """[
+            {"page":1,"threads":[{"no":1,"sub":"A &amp; B","time":10,"replies":3,"tim":1700000000000,"ext":".png","filename":"cat","extra":[1]}]},
+            {"page":2,"threads":[{"no":2,"time":11}]}]"""
+        val threads = Chan4.readCatalog(json.reader(), board)
+        assertEquals(listOf(1L, 2L), threads.map { it.number })
+        assertEquals("A & B", threads[0].subject)
+        assertEquals("https://i.4cdn.org/g/1700000000000s.jpg", threads[0].image?.thumbnailUrl)
+        assertEquals("https://i.4cdn.org/g/1700000000000.png", threads[0].image?.imageUrl)
+        assertNull(threads[1].image)
+    }
+
+    @Test
+    fun deletedFilesAreNotShownAndSpoilersAreHidden() {
+        val json = """{"posts":[
+            {"no":1,"tim":5,"ext":".jpg","filedeleted":1},
+            {"no":2,"tim":6,"ext":".jpg","spoiler":1}]}"""
+        val posts = Chan4.readThread(json.reader(), board)
+        assertNull(posts[0].image)
+        assertEquals("https://s.4cdn.org/image/spoiler.png", posts[1].image?.thumbnailUrl)
+    }
+
+    @Test
+    fun splitsCommentIntoColouredPieces() {
+        val spans = commentSpans("""<a href="#p1" class="quotelink">&gt;&gt;1</a><br><span class="quote">&gt;yes</span> <s>secret</s>""")
+        assertEquals(
+            listOf(
+                Span(">>1", SpanKind.LINK), Span("\n", SpanKind.PLAIN), Span(">yes", SpanKind.QUOTE),
+                Span(" ", SpanKind.PLAIN), Span("secret", SpanKind.SPOILER),
+            ),
+            spans,
+        )
+    }
+}

@@ -1,0 +1,27 @@
+// Simplified from KurobaEx core-model (ChanBoard, ChanPostBuilder, ChanPostImage). GPLv3.
+// https://github.com/K1rakishou/Kuroba-Experimental - adapted 26 December 2026.
+package kurobaex.sites
+
+data class Board(val code: String, val title: String, val workSafe: Boolean, val customSpoilers: Int)
+
+data class PostImage(
+    val fileName: String,
+    val extension: String,
+    val thumbnailUrl: String,
+    val imageUrl: String,
+    val spoiler: Boolean,
+    val size: Long,
+)
+
+data class Post(
+    val number: Long,
+    val subject: String?,
+    val name: String?,
+    val commentHtml: String?,
+    val unixSeconds: Long,
+    val replies: Int,
+    val imageCount: Int,
+    val sticky: Boolean,
+    val closed: Boolean,
+    val image: PostImage?,
+)

@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "kurobaex-desktop"
-include(":core", ":parser", ":app")
+include(":core", ":parser", ":sites", ":app")

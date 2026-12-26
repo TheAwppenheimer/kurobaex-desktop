@@ -1,0 +1,132 @@
+// Adapted from KurobaEx: FutabaSiteApi.kt, Chan4Endpoints.kt and Chan4BoardsRequest.kt (GPLv3).
+// https://github.com/K1rakishou/Kuroba-Experimental - adapted 26 December 2026.
+package kurobaex.sites
+
+import com.google.gson.stream.JsonReader
+import org.jsoup.parser.Parser
+import java.io.Reader
+
+object Chan4 {
+    const val BOARDS_URL = "https://a.4cdn.org/boards.json"
+
+    fun catalogUrl(board: String) = "https://a.4cdn.org/$board/catalog.json"
+
+    fun threadUrl(board: String, thread: Long) = "https://a.4cdn.org/$board/thread/$thread.json"
+
+    fun readBoards(source: Reader): List<Board> {
+        val boards = mutableListOf<Board>()
+        JsonReader(source).use { reader ->
+            reader.readFields { key ->
+                if (key != "boards") return@readFields reader.skipValue()
+                reader.readArray {
+                    var code: String? = null
+                    var title = ""
+                    var workSafe = false
+                    var customSpoilers = -1
+                    reader.readFields { field ->
+                        when (field) {
+                            "board" -> code = reader.nextString()
+                            "title" -> title = reader.nextString()
+                            "ws_board" -> workSafe = reader.nextInt() == 1
+                            "custom_spoilers" -> customSpoilers = reader.nextInt()
+                            else -> reader.skipValue()
+                        }
+                    }
+                    code?.let { boards.add(Board(it, title, workSafe, customSpoilers)) }
+                }
+            }
+        }
+        return boards
+    }
+
+    /** The catalog is a list of pages, each with a list of threads. */
+    fun readCatalog(source: Reader, board: Board): List<Post> {
+        val threads = mutableListOf<Post>()
+        JsonReader(source).use { reader ->
+            reader.readArray {
+                reader.readFields { key ->
+                    if (key == "threads") reader.readArray { readPost(reader, board)?.let(threads::add) }
+                    else reader.skipValue()
+                }
+            }
+        }
+        return threads
+    }
+
+    fun readThread(source: Reader, board: Board): List<Post> {
+        val posts = mutableListOf<Post>()
+        JsonReader(source).use { reader ->
+            reader.readFields { key ->
+                if (key == "posts") reader.readArray { readPost(reader, board)?.let(posts::add) }
+                else reader.skipValue()
+            }
+        }
+        return posts
+    }
+
+    private fun readPost(reader: JsonReader, board: Board): Post? {
+        var number: Long? = null
+        var subject: String? = null
+        var name: String? = null
+        var comment: String? = null
+        var time = 0L
+        var replies = 0
+        var images = 0
+        var sticky = false
+        var closed = false
+        var fileId: String? = null
+        var fileName: String? = null
+        var extension: String? = null
+        var spoiler = false
+        var size = 0L
+        var deleted = false
+
+        reader.readFields { key ->
+            when (key) {
+                "no" -> number = reader.nextLong()
+                "sub" -> subject = Parser.unescapeEntities(reader.nextString(), false)
+                "name" -> name = Parser.unescapeEntities(reader.nextString(), false)
+                "com" -> comment = reader.nextString()
+                "time" -> time = reader.nextLong()
+                "replies" -> replies = reader.nextInt()
+                "images" -> images = reader.nextInt()
+                "sticky" -> sticky = reader.nextInt() == 1
+                "closed" -> closed = reader.nextInt() == 1
+                "tim" -> fileId = reader.nextString()
+                "filename" -> fileName = Parser.unescapeEntities(reader.nextString(), false)
+                "ext" -> extension = reader.nextString().replace(".", "")
+                "spoiler" -> spoiler = reader.nextInt() == 1
+                "fsize" -> size = reader.nextLong()
+                "filedeleted" -> deleted = reader.nextInt() == 1
+                else -> reader.skipValue()
+            }
+        }
+
+        val postNumber = number ?: return null
+        val id = fileId
+        val ext = extension
+        val image = if (id != null && ext != null && !deleted) {
+            val thumbnail = when {
+                spoiler && board.customSpoilers > 0 -> "https://s.4cdn.org/image/spoiler-${board.code}1.png"
+                spoiler -> "https://s.4cdn.org/image/spoiler.png"
+                else -> "https://i.4cdn.org/${board.code}/${id}s.jpg"
+            }
+            PostImage(fileName ?: id, ext, thumbnail, "https://i.4cdn.org/${board.code}/$id.$ext", spoiler, size)
+        } else {
+            null
+        }
+        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image)
+    }
+
+    private inline fun JsonReader.readFields(field: (String) -> Unit) {
+        beginObject()
+        while (hasNext()) field(nextName())
+        endObject()
+    }
+
+    private inline fun JsonReader.readArray(item: () -> Unit) {
+        beginArray()
+        while (hasNext()) item()
+        endArray()
+    }
+}
