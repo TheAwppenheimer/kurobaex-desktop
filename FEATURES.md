@@ -12,7 +12,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
 | Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |
 | Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 2: no album, board archive or hidden threads |
-| Navigation history panel: grid or list, search, pin, select, delete, options | 2: bookmark options wait for bookmarks |
+| Navigation history panel: grid or list, search, pin, select, delete, options | 1 |
 | DNS-over-HTTPS, custom user agent | 3 |
 | Sites: 4chan (partly, row above), Dvach, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 3 |
 | Archives: ArchivedMoe, ArchiveOfSins, B4k, DesuArchive, Fireden, 4plebs, Warosu | 3 |
@@ -22,7 +22,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Tabs, history, pinning, auto refresh, unseen marks, scroll memory | 3 |
 | Prefetching; YouTube, SoundCloud, Streamable titles and durations | 3 |
 | Search (thread, catalog, global), composite catalogs, board archive, open by link | 3 |
-| Bookmarks, notifications, groups with automatic grouping | 3 |
+| Bookmarks: watching, groups with automatic grouping, my posts, notifications | 2: no notification sounds, no dragging to reorder (Move up / Move down instead), 4chan only |
 | Filters, filter watcher, hidden/removed/saved posts, last-page warnings | 3 |
 | Media viewer, mpv | 2: controls over the video, drag to the next file with neighbours kept ready, the thread follows along, go to post, replies, reload, download, preloading, options menu; no sound posts, gestures settings or button order; the phone notch, headset and "use mpv" options do not apply on Windows |
 | Albums, sound posts (play and create) | 3 |

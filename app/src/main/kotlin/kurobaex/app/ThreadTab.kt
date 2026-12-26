@@ -75,6 +75,9 @@ class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceE
     var nextRefresh by mutableStateOf(0L)
     var quietChecks = 0
 
+    /** The newest post its bookmark knew of when this tab was last loaded. */
+    var caughtUp = 0L
+
     /** The site's own "last changed" time, sent along to save it work. */
     var lastChanged: String? = null
 

@@ -253,7 +253,8 @@ class Browser(
     fun activate(tab: ThreadTab) {
         activeTab = tab
         // Tabs from the last run are loaded only when they are looked at.
-        if (tab.job == null) reloadThread(tab)
+        // A bookmark may know of newer posts than the tab has.
+        if (tab.job == null || isBehind(tab)) reloadThread(tab)
         saveTabs()
     }
 
@@ -284,6 +285,7 @@ class Browser(
     private fun checkThread(tab: ThreadTab) {
         tab.job?.cancel()
         val previous = tab.posts.items
+        val known = bookmarks.find(tab.board.code, tab.number)?.lastPost ?: 0L
         tab.job = load(previous, tab::show) {
             try {
                 val fresh = changed(
@@ -296,6 +298,7 @@ class Browser(
                     history.describe(tab.board.code, tab.number, tab.title, it.image?.thumbnailUrl)
                 }
                 tab.gone = false
+                tab.caughtUp = maxOf(tab.caughtUp, known)
                 val quiet = posts.lastOrNull()?.number == previous.lastOrNull()?.number
                 tab.quietChecks = if (quiet) tab.quietChecks + 1 else 0
                 posts
@@ -315,8 +318,10 @@ class Browser(
             delay(500)
             val tab = activeTab ?: continue
             places.store(tab)
+            looking = lookingAtThread()
+            if (!looking) continue
             updateOpenBookmark(tab)
-            if (!options.autoRefresh.on || !lookingAtThread() || !tab.canRefresh) continue
+            if (!options.autoRefresh.on || !tab.canRefresh) continue
             if (tab.posts.loading || tab.posts.checkUrl != null || tab.posts.items.isEmpty()) continue
             if (System.currentTimeMillis() >= tab.nextRefresh) checkThread(tab)
         }
@@ -326,11 +331,19 @@ class Browser(
 
     private var toldOpenThread: Any? = null
 
+    /** False while the window is minimized, in the tray, or showing the settings. */
+    private var looking = false
+
+    private fun isBehind(tab: ThreadTab): Boolean {
+        val newest = bookmarks.find(tab.board.code, tab.number)?.lastPost ?: return false
+        return newest > tab.caughtUp && newest > (tab.posts.items.lastOrNull()?.number ?: return false)
+    }
+
     /** The thread on screen tells its bookmark what was read; it needs no check of its own. */
     private fun updateOpenBookmark(tab: ThreadTab) {
         val entry = bookmarks.find(tab.board.code, tab.number) ?: return
         val posts = tab.posts.items
-        if (posts.isEmpty()) return
+        if (posts.isEmpty() || isBehind(tab)) return // Old posts would wipe the counts of the new ones.
         val state = listOf(tab, System.identityHashCode(posts), tab.lastSeen, tab.gone, entry, bookmarks.myPosts(entry.board, entry.thread))
         if (state == toldOpenThread) return
         val seen = maxOf(tab.lastSeen, places.find(entry.board, entry.thread)?.lastSeen ?: 0L)
@@ -415,10 +428,11 @@ class Browser(
         val before = bookmarks.all
         for (entry in before) {
             if (!entry.watching || (justNew && entry.fetched)) continue
+            val open = activeTab?.takeIf { it.board.code == entry.board && it.number == entry.thread }
             // The thread on screen refreshes itself and passes on what it finds.
-            val open = activeTab
-            if (open != null && open.board.code == entry.board && open.number == entry.thread && entry.fetched) continue
+            if (open != null && looking && options.autoRefresh.on && open.canRefresh && entry.fetched) continue
             checkBookmark(entry)
+            if (open != null && isBehind(open)) open.nextRefresh = 0L
         }
         if (justNew) return
         for (board in before.filter { it.watching }.map { it.board }.distinct()) checkPages(board)
@@ -465,6 +479,8 @@ class Browser(
         }
     }
 
+    private fun count(number: Int, one: String, many: String = one + "s") = "$number ${if (number == 1) one else many}"
+
     private fun tellNews(before: List<BookmarkEntity>) {
         val old = before.associateBy { it.board to it.thread }
         // Nothing is told about a thread's first check: everything in it is new then.
@@ -473,15 +489,15 @@ class Browser(
         val replied = fresh.filter { it.unreadReplies > old[it.board to it.thread]!!.unreadReplies }
         fun one(entries: List<BookmarkEntity>) = entries.singleOrNull()
         if (options.notifyReplies.on && replied.isNotEmpty()) {
-            val text = "You have ${replied.sumOf { it.unreadReplies }} replies in ${replied.size} thread(s)"
+            val text = "You have ${count(replied.sumOf { it.unreadReplies }, "reply", "replies")} in ${count(replied.size, "thread")}"
             notify(one(replied)?.title ?: "Bookmarks", text, one(replied))
         } else if (options.notifyPosts.on && fresh.isNotEmpty()) {
-            val text = "${fresh.sumOf { it.unread }} new posts in ${fresh.size} thread(s)"
+            val text = "${count(fresh.sumOf { it.unread }, "new post")} in ${count(fresh.size, "thread")}"
             notify(one(fresh)?.title ?: "Bookmarks", text, one(fresh))
         }
         val falling = now.filter { it.onLastPage && !old[it.board to it.thread]!!.onLastPage }
         if (options.notifyLastPage.on && falling.isNotEmpty()) {
-            notify(one(falling)?.title ?: "Bookmarks", "${falling.size} thread(s) hit last page", one(falling))
+            notify(one(falling)?.title ?: "Bookmarks", "${count(falling.size, "thread")} hit the last page", one(falling))
         }
         fresh.forEach { bookmarks.update(it.copy(notified = it.lastPost)) }
     }

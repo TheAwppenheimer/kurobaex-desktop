@@ -186,7 +186,7 @@ suspend fun runSmokeTest(
         pages["/api/test/thread/920.json"] = """$opening,{"no":922,"com":"$quote hello"},{"no":923,"com":"other"}]}"""
         browser.checkBookmarksNow()
         until("the new posts to be counted") { entry().unread == 2 && entry().unreadReplies == 1 }
-        until("the reply to be told") { told == listOf("Linux thread: You have 1 replies in 1 thread(s)") }
+        until("the reply to be told") { told == listOf("Linux thread: You have 1 reply in 1 thread") }
         showSection(Section.BOOKMARKS)
         delay(1_500)
         if (screenshots) screenshot("bookmarks")
@@ -194,9 +194,26 @@ suspend fun runSmokeTest(
         delay(1_000)
         if (screenshots) screenshot("bookmarksgrid")
         browser.openBookmark(entry())
-        until("reading to clear the counts") { entry().unread == 0 && entry().unreadReplies == 0 }
+        until("the open tab to fetch what its bookmark knew") { linux.posts.items.lastOrNull()?.number == 923L }
+        until("reading to clear the counts") { entry().total == 3 && entry().unread == 0 && entry().unreadReplies == 0 }
         delay(500)
         if (screenshots) screenshot("mine")
+        showSection(Section.SETTINGS)
+        delay(1_000)
+        if (screenshots) screenshot("settings")
+        showSection(Section.BOOKMARKS)
+
+        // While minimized the open thread is watched too.
+        val frame = window as java.awt.Frame
+        frame.extendedState = java.awt.Frame.ICONIFIED
+        delay(2_000)
+        pages["/api/test/thread/920.json"] = """$opening,{"no":922,"com":"hello"},{"no":923,"com":"other"},{"no":924,"com":"$quote again"}]}"""
+        browser.checkBookmarksNow()
+        until("a reply to be told while minimized") { told.size == 2 && entry().unreadReplies == 1 }
+        check(linux.lastSeen == 923L) { "A post was marked as read while minimized" }
+        frame.extendedState = java.awt.Frame.NORMAL
+        until("the restored window to catch up") { linux.posts.items.last().number == 924L && entry().unread == 0 }
+
         pages.remove("/api/test/thread/920.json")
         browser.closeTab(linux)
         browser.activate(tab)

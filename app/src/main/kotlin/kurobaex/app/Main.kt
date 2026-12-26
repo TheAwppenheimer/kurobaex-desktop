@@ -130,9 +130,8 @@ fun main(args: Array<String>) {
             }
         }
 
-        LaunchedEffect(Unit) { browser.keepFresh { section != Section.SETTINGS && !windowState.isMinimized } }
-
         var hidden by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { browser.keepFresh { section != Section.SETTINGS && !hidden && !windowState.isMinimized } }
 
         fun showWindow() {
             hidden = false

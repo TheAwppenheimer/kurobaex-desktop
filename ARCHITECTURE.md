@@ -3,7 +3,7 @@
 Layers, each using only the ones below it:
 
 1. Window and screens (`app`: `Main.kt`, `MainScreen.kt`)
-2. App rules (bookmarks, filters, downloads, posting): not built
+2. App rules: bookmarks are built (`Bookmarks.kt` keeps them, `Browser.watchBookmarks` checks them); filters, download manager and posting are not
 3. Site engines, adapted from KurobaEx: `sites` (4chan reading only)
 4. Storage and network (`app`: `Database.kt`, `Network.kt`)
 5. Windows services: mpv video (`Mpv.kt`) and the browser-check window (`SecurityCheck.kt`, `browser-helper`). Notifications, tray and secure storage: not built

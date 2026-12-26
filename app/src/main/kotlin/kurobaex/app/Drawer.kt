@@ -132,12 +132,13 @@ private fun drawerEntries(browser: Browser): List<HistoryEntity> {
     val history = browser.history.entries
     val bookmarked = browser.bookmarks.all.map { it.board to it.thread }.toSet()
     fun HistoryEntity.isBookmark() = (board to thread) in bookmarked
-    val visited = if (browser.options.drawerHistory.on) history.filterNot { it.isBookmark() } else emptyList()
-    if (!browser.options.drawerBookmarks.on) return visited
-    if (!browser.options.drawerHistory.on) {
-        return browser.bookmarks.all.map { HistoryEntity(it.board, it.thread, it.title, it.thumbnail, pinned = false, position = 0) }
+    if (!browser.options.drawerBookmarks.on) {
+        return if (browser.options.drawerHistory.on) history.filterNot { it.isBookmark() } else emptyList()
     }
-    return history
+    val visited = if (browser.options.drawerHistory.on) history else history.filter { it.isBookmark() }
+    val known = visited.map { it.board to it.thread }.toSet()
+    return visited + browser.bookmarks.all.filter { (it.board to it.thread) !in known }
+        .map { HistoryEntity(it.board, it.thread, it.title, it.thumbnail, pinned = false, position = 0) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
