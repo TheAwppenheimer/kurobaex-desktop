@@ -49,5 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: KurobaEx-Desktop-installers
-          path: app/build/compose/binaries/main/*/*
+          path: |
+            app/build/compose/binaries/main/msi/*.msi
+            app/build/compose/binaries/main/exe/*.exe
           if-no-files-found: error
