@@ -15,6 +15,7 @@ private interface LibMpv : Library {
     fun mpv_initialize(handle: Pointer): Int
     fun mpv_command(handle: Pointer, arguments: Array<String?>): Int
     fun mpv_get_property_string(handle: Pointer, name: String): Pointer?
+    fun mpv_set_property_string(handle: Pointer, name: String, value: String): Int
     fun mpv_free(data: Pointer)
     fun mpv_error_string(error: Int): String
     fun mpv_terminate_destroy(handle: Pointer)
@@ -32,12 +33,24 @@ private val library: Result<LibMpv> by lazy {
     }
 }
 
-/** A video surface. mpv draws straight into it and shows its own controls when the mouse moves. */
-class MpvCanvas(private val file: File, private val onError: (String) -> Unit) : Canvas() {
+/**
+ * A video surface. mpv only draws here: inside another program's window it receives no mouse or
+ * keyboard input, so the viewer has its own controls.
+ */
+class MpvCanvas(
+    private val file: File,
+    private val muted: Boolean,
+    private val volume: Int,
+    private val onError: (String) -> Unit,
+) : Canvas() {
+    // Guards the handle, because its state is read on a background thread while the window may close.
+    private val lock = Any()
     private var handle: Pointer? = null
 
     init {
         background = Color.BLACK
+        // Keys must keep going to the app, also after a click on the video.
+        isFocusable = false
     }
 
     override fun addNotify() {
@@ -51,15 +64,15 @@ class MpvCanvas(private val file: File, private val onError: (String) -> Unit) :
 
     private fun start(mpv: LibMpv) {
         val created = mpv.mpv_create() ?: error("Could not start the video player.")
-        handle = created
+        synchronized(lock) { handle = created }
         val options = listOf(
             "wid" to Native.getComponentID(this).toString(),
             "hwdec" to "auto-safe",
             "loop-file" to "inf",
-            "mute" to "yes",
-            "osc" to "yes",
-            "input-default-bindings" to "yes",
-            "input-vo-keyboard" to "yes",
+            "mute" to if (muted) "yes" else "no",
+            "volume" to volume.toString(),
+            "audio-fallback-to-null" to "yes",
+            "osc" to "no",
             "ytdl" to "no",
             "load-scripts" to "no",
         )
@@ -69,20 +82,32 @@ class MpvCanvas(private val file: File, private val onError: (String) -> Unit) :
         mpv.mpv_command(created, arrayOf("loadfile", file.absolutePath, null))
     }
 
-    /** Reads mpv's own state, for example "time-pos". Call on the window thread. */
-    fun property(name: String): String? {
-        val mpv = library.getOrNull() ?: return null
-        val pointer = mpv.mpv_get_property_string(handle ?: return null, name) ?: return null
-        return try {
-            pointer.getString(0, "UTF-8")
-        } finally {
-            mpv.mpv_free(pointer)
+    /** Reads mpv's own state, for example "time-pos". */
+    fun property(name: String): String? = use { mpv, player ->
+        mpv.mpv_get_property_string(player, name)?.let { pointer ->
+            try {
+                pointer.getString(0, "UTF-8")
+            } finally {
+                mpv.mpv_free(pointer)
+            }
         }
     }
 
+    fun set(name: String, value: String) {
+        use { mpv, player -> mpv.mpv_set_property_string(player, name, value) }
+    }
+
+    fun command(vararg words: String) {
+        use { mpv, player -> mpv.mpv_command(player, arrayOf(*words, null)) }
+    }
+
+    private fun <T> use(action: (LibMpv, Pointer) -> T): T? = synchronized(lock) {
+        val player = handle ?: return null
+        action(library.getOrNull() ?: return null, player)
+    }
+
     override fun removeNotify() {
-        val old = handle
-        handle = null
+        val old = synchronized(lock) { handle.also { handle = null } }
         // Off the window thread, because mpv waits for its own drawing thread to finish.
         if (old != null) library.getOrNull()?.let { mpv -> thread(name = "mpv-close") { mpv.mpv_terminate_destroy(old) } }
         super.removeNotify()

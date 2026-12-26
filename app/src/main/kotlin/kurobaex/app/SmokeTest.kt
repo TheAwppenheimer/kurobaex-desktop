@@ -2,14 +2,20 @@ package kurobaex.app
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kurobaex.sites.Board
+import kurobaex.sites.Chan4
 import kurobaex.sites.PostImage
+import kurobaex.sites.PostLink
 import okhttp3.Request
 import java.awt.Rectangle
 import java.awt.Robot
 import java.awt.Toolkit
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -21,9 +27,15 @@ import javax.imageio.ImageIO
 
 /**
  * Run by the build service with --smoke-test. It uses a small web server on the same machine, so it
- * checks the app's own parts (database, downloads, images, video, browser window) and no real site.
+ * checks the app's own parts (database, downloads, images, video, browser window) and uses only made-up posts.
  */
-suspend fun runSmokeTest(dao: SettingDao, browser: Browser, samples: File, screenshots: Boolean) {
+suspend fun runSmokeTest(
+    dao: SettingDao,
+    browser: Browser,
+    samples: File,
+    showView: (CatalogView) -> Unit,
+    screenshots: Boolean,
+) {
     dao.put(SettingEntity("smoke-test", "ok"))
     check(dao.get("smoke-test") == "ok") { "Database round trip failed" }
     println("Smoke: database ok")
@@ -46,9 +58,32 @@ suspend fun runSmokeTest(dao: SettingDao, browser: Browser, samples: File, scree
     val root = "http://127.0.0.1:${server.address.port}"
 
     try {
+        val board = Board("test", "Build check", workSafe = true, customSpoilers = -1)
+        val posts = File(samples, "thread.json").reader().use { Chan4.readThread(it, board) }.map { post ->
+            post.copy(image = post.image?.copy(thumbnailUrl = "$root/sample.png", imageUrl = "$root/sample.png"))
+        }
+        browser.showSamples(board, (0L..6L).map { posts[0].copy(number = 100 + it, subject = "Sample thread ${it + 1}") }, posts)
+        for (view in CatalogView.entries) {
+            showView(view)
+            delay(1_500)
+            if (screenshots) screenshot("catalog${view.name.lowercase()}")
+        }
+        val tab = browser.activeTab!!
+        check(tab.replies[100L] == listOf(101L, 102L)) { "Wrong replies: ${tab.replies}" }
+        browser.follow(tab, PostLink(101))
+        delay(1_000)
+        if (screenshots) screenshot("popup")
+        tab.popups.clear()
+        browser.switchTab(-1)
+        check(browser.activeTab == browser.tabs.last()) { "Switching tabs did not wrap around" }
+        browser.closeTab(browser.activeTab!!)
+        check(browser.tabs.size == 6 && browser.activeTab == browser.tabs.last()) { "Closing a tab went wrong" }
+        withTimeout(5_000) { while (dao.get("tabs")?.contains("Sample thread 6") != true) delay(50) }
+        println("Smoke: catalog, tabs and popup ok")
+
         val items = listOf("png", "webm").map { PostImage("sample", it, "", "$root/sample.$it", false, 39_000) }
-        val viewer = ViewerState(items, 0)
-        browser.viewer = viewer
+        browser.showMedia(items, 0)
+        val viewer = browser.viewer!!
         withTimeout(20_000) { while (viewer.shownImage == null) delay(100) }
         check(viewer.shownImage!!.width == 640) { "Wrong image size" }
         delay(1_000)
@@ -61,9 +96,35 @@ suspend fun runSmokeTest(dao: SettingDao, browser: Browser, samples: File, scree
         }
         check(viewer.video!!.property("vo-configured") == "yes") { "Video plays but nothing is drawn" }
         println("Smoke: video ok, drawn with ${viewer.video!!.property("current-vo")}")
+        // Real key presses and a real click, sent through Windows, as a person would.
+        val video = viewer.video!!
+        suspend fun expect(name: String, value: String) = try {
+            withTimeout(5_000) { while (video.property(name) != value) delay(50) }
+        } catch (late: TimeoutCancellationException) {
+            error("Expected $name to be $value, but it is ${video.property(name)}")
+        }
+        check(video.property("aid") == "1") { "The sound track was not found" }
+        expect("mute", "yes")
+        press(KeyEvent.VK_M)
+        expect("mute", "no")
+        press(KeyEvent.VK_SPACE)
+        expect("pause", "yes")
+        val corner = video.locationOnScreen
+        withContext(Dispatchers.IO) {
+            Robot().apply {
+                mouseMove(corner.x + video.width / 3, corner.y + video.height / 3)
+                mousePress(InputEvent.BUTTON1_DOWN_MASK)
+                mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+            }
+        }
+        expect("pause", "no")
+        press(KeyEvent.VK_M)
+        expect("mute", "yes")
+        println("Smoke: video keys and click ok")
         delay(1_000)
         if (screenshots) screenshot("video")
-        browser.viewer = null
+        press(KeyEvent.VK_ESCAPE)
+        withTimeout(5_000) { while (browser.viewer != null) delay(50) }
         delay(1_000)
 
         val profile = Files.createTempDirectory("kurobaex-check").toFile()
@@ -78,6 +139,13 @@ suspend fun runSmokeTest(dao: SettingDao, browser: Browser, samples: File, scree
         println("Smoke: browser window ok")
     } finally {
         server.stop(0)
+    }
+}
+
+private suspend fun press(key: Int) = withContext(Dispatchers.IO) {
+    Robot().apply {
+        keyPress(key)
+        keyRelease(key)
     }
 }
 

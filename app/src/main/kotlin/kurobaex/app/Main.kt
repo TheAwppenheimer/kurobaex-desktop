@@ -8,7 +8,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.KeyShortcut
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.MenuBar
@@ -24,6 +29,7 @@ import java.io.File
 import java.util.logging.FileHandler
 import java.util.logging.Logger
 import java.util.logging.SimpleFormatter
+import javax.swing.JPopupMenu
 import kotlin.system.exitProcess
 
 private fun dataDirectory(): File {
@@ -51,11 +57,16 @@ private fun setUpLogging(directory: File): Logger {
 fun main(args: Array<String>) {
     // Used by the build service to check that the program starts and can open its database.
     val smokeTest = "--smoke-test" in args
+    // Otherwise menus would open behind a playing video.
+    JPopupMenu.setDefaultLightWeightPopupEnabled(false)
     val directory = dataDirectory()
     val log = setUpLogging(directory)
     val dao = AppDatabase.open(File(directory, "kurobaex.db")).settings()
     val savedTheme = runBlocking { dao.get("theme") }
     val savedProxy = ProxyConfig.deserialize(runBlocking { dao.get("proxy") })
+    val savedView = runBlocking { dao.get("catalog-view") }
+    // The build check starts clean, without the tabs of an earlier run.
+    val savedTabs = if (smokeTest) null else runBlocking { dao.get("tabs") }
     log.info("Started")
 
     application {
@@ -65,7 +76,20 @@ fun main(args: Array<String>) {
         var drawerOpen by remember { mutableStateOf(true) }
         val scope = rememberCoroutineScope()
 
-        val browser = remember { Browser(scope, directory) { proxy }.also { it.loadBoards() } }
+        var catalogView by remember {
+            mutableStateOf(CatalogView.entries.firstOrNull { it.name == savedView } ?: CatalogView.LIST)
+        }
+
+        val browser = remember {
+            Browser(
+                scope, directory,
+                onTabsChanged = { text -> scope.launch { dao.put(SettingEntity("tabs", text)) } },
+                proxy = { proxy },
+            ).also {
+                it.loadBoards()
+                it.restoreTabs(savedTabs)
+            }
+        }
 
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
@@ -76,6 +100,22 @@ fun main(args: Array<String>) {
             onCloseRequest = ::exitApplication,
             title = "KurobaEx Desktop",
             state = rememberWindowState(size = DpSize(1200.dp, 800.dp)),
+            onPreviewKeyEvent = { event ->
+                val popups = browser.activeTab?.popups
+                when {
+                    event.type != KeyEventType.KeyDown -> false
+                    browser.viewer?.onKey(event) { browser.viewer = null } == true -> true
+                    event.key == Key.Tab && event.isCtrlPressed -> {
+                        browser.switchTab(if (event.isShiftPressed) -1 else 1)
+                        true
+                    }
+                    event.key == Key.Escape && !popups.isNullOrEmpty() -> {
+                        popups.removeAt(popups.lastIndex)
+                        true
+                    }
+                    else -> false
+                }
+            },
         ) {
             MenuBar {
                 Menu("File", mnemonic = 'F') {
@@ -89,9 +129,21 @@ fun main(args: Array<String>) {
                     }
                     Item("Switch light or dark theme", shortcut = KeyShortcut(Key.T, ctrl = true)) { toggleTheme() }
                 }
+                Menu("Tabs", mnemonic = 'T') {
+                    Item("Close tab", shortcut = KeyShortcut(Key.W, ctrl = true)) {
+                        browser.activeTab?.let(browser::closeTab)
+                    }
+                    Item("Next tab (Ctrl+Tab)") { browser.switchTab(1) }
+                    Item("Previous tab (Ctrl+Shift+Tab)") { browser.switchTab(-1) }
+                }
             }
 
             MainScreen(
+                catalogView = catalogView,
+                onCatalogView = { chosen ->
+                    catalogView = chosen
+                    scope.launch { dao.put(SettingEntity("catalog-view", chosen.name)) }
+                },
                 theme = theme,
                 section = section,
                 drawerOpen = drawerOpen,
@@ -108,12 +160,16 @@ fun main(args: Array<String>) {
                 },
             )
 
+            browser.viewer?.let { viewer ->
+                key(viewer) { KurobaMaterial(theme) { MediaViewer(theme, browser, viewer) { browser.viewer = null } } }
+            }
+
             if (smokeTest) {
                 LaunchedEffect(Unit) {
                     delay(3_000)
                     try {
                         val samples = File(args.first { it.startsWith("--samples=") }.substringAfter('='))
-                        runSmokeTest(dao, browser, samples, screenshots = "--screenshots" in args)
+                        runSmokeTest(dao, browser, samples, { catalogView = it }, screenshots = "--screenshots" in args)
                         println("Smoke test passed")
                         exitProcess(0)
                     } catch (error: Throwable) {
@@ -123,10 +179,6 @@ fun main(args: Array<String>) {
                     }
                 }
             }
-        }
-
-        browser.viewer?.let { viewer ->
-            key(viewer) { MediaViewerWindow(theme, browser, viewer) { browser.viewer = null } }
         }
     }
 }

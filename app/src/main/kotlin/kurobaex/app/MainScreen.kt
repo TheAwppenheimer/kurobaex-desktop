@@ -64,6 +64,8 @@ fun KurobaMaterial(theme: KurobaTheme, content: @Composable () -> Unit) {
 
 @Composable
 fun MainScreen(
+    catalogView: CatalogView,
+    onCatalogView: (CatalogView) -> Unit,
     theme: KurobaTheme,
     section: Section,
     drawerOpen: Boolean,
@@ -80,7 +82,7 @@ fun MainScreen(
                 if (section == Section.SETTINGS) {
                     SettingsPane(theme, proxy, browser, onToggleTheme, onProxy)
                 } else {
-                    SplitPanes(theme, section, browser)
+                    SplitPanes(theme, section, browser, catalogView, onCatalogView)
                 }
             }
         }
@@ -103,7 +105,13 @@ private fun SideDrawer(theme: KurobaTheme, current: Section, onSection: (Section
 
 /** Catalog on the left, thread on the right, with a divider that can be dragged. */
 @Composable
-private fun SplitPanes(theme: KurobaTheme, section: Section, browser: Browser) {
+private fun SplitPanes(
+    theme: KurobaTheme,
+    section: Section,
+    browser: Browser,
+    catalogView: CatalogView,
+    onCatalogView: (CatalogView) -> Unit,
+) {
     var fraction by remember { mutableStateOf(0.4f) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -112,7 +120,7 @@ private fun SplitPanes(theme: KurobaTheme, section: Section, browser: Browser) {
 
         Row(Modifier.fillMaxSize()) {
             val left = Modifier.width(total * fraction)
-            if (section == Section.BOARDS) CatalogPane(theme, browser, left)
+            if (section == Section.BOARDS) CatalogPane(theme, browser, catalogView, onCatalogView, left)
             else Placeholder(theme, "${section.title}: not built yet", left)
             Box(
                 Modifier.width(6.dp).fillMaxHeight().background(Color(theme.divider))

@@ -1,10 +1,12 @@
 package kurobaex.app
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,9 +20,17 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kurobaex.core.ProxyConfig
 import kurobaex.sites.Board
+import kurobaex.sites.BoardLink
 import kurobaex.sites.Chan4
+import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
+import kurobaex.sites.PostImage
+import kurobaex.sites.PostLink
+import kurobaex.sites.ThreadLink
+import kurobaex.sites.WebLink
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import java.awt.Desktop
 import java.io.File
 import java.io.IOException
 import java.io.Reader
@@ -39,12 +49,18 @@ private const val MAX_CACHED_THUMBNAILS = 400
 class Browser(
     private val scope: CoroutineScope,
     private val dataFolder: File,
+    private val onTabsChanged: (String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
     val session = SiteSession()
     private val media = MediaCache(File(dataFolder, "media-cache"))
 
+    private val sound = SoundState()
     var viewer by mutableStateOf<ViewerState?>(null)
+
+    fun showMedia(items: List<PostImage>, start: Int) {
+        viewer = ViewerState(items, start, sound)
+    }
 
     var boards by mutableStateOf(Loadable<Board>())
         private set
@@ -52,14 +68,12 @@ class Browser(
         private set
     var catalog by mutableStateOf(Loadable<Post>())
         private set
-    var thread by mutableStateOf<Long?>(null)
-        private set
-    var posts by mutableStateOf(Loadable<Post>())
+    val tabs = mutableStateListOf<ThreadTab>()
+    var activeTab by mutableStateOf<ThreadTab?>(null)
         private set
 
     private var boardsJob: Job? = null
     private var catalogJob: Job? = null
-    private var threadJob: Job? = null
 
     private var clientProxy: ProxyConfig? = null
     private var client = httpClient(null, session)
@@ -137,26 +151,74 @@ class Browser(
         catalog = Loadable()
     }
 
-    private var threadBoard: Board? = null
+    private fun boardByCode(code: String) =
+        boards.items.firstOrNull { it.code == code } ?: Board(code, code, workSafe = false, customSpoilers = -1)
 
-    fun openThread(number: Long) {
-        val current = board ?: return
-        loadThread(current, number)
+    /** Opens a thread in its own tab, or switches to the tab that already has it. */
+    fun openThread(owner: Board, number: Long, post: Long? = null) {
+        val tab = tabs.firstOrNull { it.board.code == owner.code && it.number == number }
+            ?: ThreadTab(owner, number, "No.$number").also { tabs.add(it) }
+        tab.popups.clear()
+        if (post != null) tab.goTo = post
+        activate(tab)
     }
 
-    fun reloadThread() {
-        val current = threadBoard ?: return
-        val number = thread ?: return
-        loadThread(current, number)
+    fun activate(tab: ThreadTab) {
+        activeTab = tab
+        // Tabs from the last run are loaded only when they are looked at.
+        if (tab.job == null) reloadThread(tab)
+        saveTabs()
     }
 
-    private fun loadThread(owner: Board, number: Long) {
-        threadJob?.cancel()
-        val previous = if (number == thread && owner == threadBoard) posts.items else emptyList()
-        threadBoard = owner
-        thread = number
-        threadJob = load(previous, { posts = it }) {
-            api(Chan4.threadUrl(owner.code, number)) { Chan4.readThread(it, owner) }
+    fun switchTab(step: Int) {
+        if (tabs.isEmpty()) return
+        activate(tabs[(tabs.indexOf(activeTab) + step).mod(tabs.size)])
+    }
+
+    fun closeTab(tab: ThreadTab) {
+        val position = tabs.indexOf(tab)
+        if (position < 0) return
+        tab.job?.cancel()
+        tabs.removeAt(position)
+        if (activeTab == tab) {
+            activeTab = null
+            tabs.getOrNull(position.coerceAtMost(tabs.lastIndex))?.let(::activate)
+        }
+        saveTabs()
+    }
+
+    fun reloadThread(tab: ThreadTab) {
+        tab.job?.cancel()
+        tab.job = load(tab.posts.items, tab::show) {
+            api(Chan4.threadUrl(tab.board.code, tab.number)) { Chan4.readThread(it, tab.board) }
+                .also { posts -> posts.firstOrNull()?.let { tab.title = threadTitle(it) } }
+        }.also { job -> job.invokeOnCompletion { problem -> if (problem == null) scope.launch { saveTabs() } } }
+    }
+
+    private fun saveTabs() = onTabsChanged(
+        Gson().toJson(SavedTabs(tabs.indexOf(activeTab), tabs.map { SavedTab(it.board, it.number, it.title) })),
+    )
+
+    fun restoreTabs(text: String?) {
+        val saved = runCatching { Gson().fromJson(text, SavedTabs::class.java) }.getOrNull() ?: return
+        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title) })
+        tabs.getOrNull(saved.active)?.let(::activate)
+    }
+
+    /** Follows a link clicked in a post. */
+    fun follow(tab: ThreadTab, target: LinkTarget) {
+        when (target) {
+            is PostLink -> tab.showPosts(listOf(target.post))
+            is ThreadLink -> when {
+                target.board != tab.board.code || target.thread != tab.number ->
+                    openThread(boardByCode(target.board), target.thread, target.post)
+                target.post != null -> tab.showPosts(listOf(target.post!!))
+            }
+            is BoardLink -> openBoard(boardByCode(target.board))
+            is WebLink -> scope.launch(Dispatchers.IO) {
+                // Only web addresses ever reach Windows, never files or programs.
+                runCatching { target.url.toHttpUrlOrNull()?.let { Desktop.getDesktop().browse(it.toUri()) } }
+            }
         }
     }
 
@@ -164,7 +226,20 @@ class Browser(
     fun refresh() {
         val current = board
         if (current == null) loadBoards() else openBoard(current)
-        reloadThread()
+        activeTab?.let(::reloadThread)
+    }
+
+    /** Fills the screen with sample posts. Used only by the build check. */
+    fun showSamples(owner: Board, threads: List<Post>, posts: List<Post>) {
+        board = owner
+        catalog = Loadable(threads)
+        for (thread in threads) {
+            val tab = ThreadTab(owner, thread.number, threadTitle(thread))
+            tab.job = Job().apply { complete() }
+            tab.show(Loadable(posts))
+            tabs.add(tab)
+        }
+        activate(tabs.first())
     }
 
     suspend fun mediaFile(url: String): File {

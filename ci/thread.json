@@ -1,0 +1,6 @@
+{"posts":[
+{"no":100,"sub":"Sample thread","name":"Anonymous","time":1766700000,"replies":3,"images":1,"tim":1,"ext":".png","filename":"sample","fsize":39000,"com":"This is made-up text for the build check.<br><span class=\"quote\">&gt;a green line</span><br>https://example.com/a<wbr>-page"},
+{"no":101,"name":"Anonymous","time":1766700060,"com":"<a href=\"#p100\" class=\"quotelink\">&gt;&gt;100</a><br>First reply, with a <s>hidden part</s>."},
+{"no":102,"name":"Anonymous","time":1766700120,"com":"<a href=\"#p100\" class=\"quotelink\">&gt;&gt;100</a><br><a href=\"/g/thread/55#p56\" class=\"quotelink\">&gt;&gt;56</a><br>Second reply, to another thread too."},
+{"no":103,"name":"Anonymous","time":1766700180,"com":"<a href=\"#p101\" class=\"quotelink\">&gt;&gt;101</a><br><span class=\"deadlink\">&gt;&gt;99</span><br>Third reply."}
+]}

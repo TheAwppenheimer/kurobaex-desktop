@@ -42,10 +42,43 @@ class Chan4Test {
         val spans = commentSpans("""<a href="#p1" class="quotelink">&gt;&gt;1</a><br><span class="quote">&gt;yes</span> <s>secret</s>""")
         assertEquals(
             listOf(
-                Span(">>1", SpanKind.LINK), Span("\n", SpanKind.PLAIN), Span(">yes", SpanKind.QUOTE),
+                Span(">>1", SpanKind.QUOTE, PostLink(1)), Span("\n", SpanKind.PLAIN), Span(">yes", SpanKind.GREENTEXT),
                 Span(" ", SpanKind.PLAIN), Span("secret", SpanKind.SPOILER),
             ),
             spans,
         )
+    }
+
+    @Test
+    fun understandsLinkAddresses() {
+        assertEquals(PostLink(12), linkTarget("#p12"))
+        assertEquals(ThreadLink("g", 5, 7), linkTarget("/g/thread/5#p7"))
+        assertEquals(ThreadLink("g", 5, null), linkTarget("https://boards.4chan.org/g/thread/5/some-title"))
+        assertEquals(BoardLink("wsg"), linkTarget("//boards.4chan.org/wsg/"))
+        assertEquals(BoardLink("g"), linkTarget("//boards.4chan.org/g/catalog#s=linux"))
+        assertEquals(WebLink("https://example.com/a"), linkTarget("//example.com/a"))
+        assertNull(linkTarget("javascript:alert(1)"))
+    }
+
+    @Test
+    fun findsWebAddressesSplitByLineBreakHints() {
+        val spans = commentSpans("See (https://example.com/long<wbr>name), ok")
+        assertEquals(
+            listOf(
+                Span("See (", SpanKind.PLAIN),
+                Span("https://example.com/longname", SpanKind.LINK, WebLink("https://example.com/longname")),
+                Span("), ok", SpanKind.PLAIN),
+            ),
+            spans,
+        )
+    }
+
+    @Test
+    fun collectsReplies() {
+        fun post(number: Long, html: String?) =
+            Post(number, null, null, html, 0, 0, 0, false, false, null)
+        val quote = """<a href="#p1" class="quotelink">&gt;&gt;1</a>"""
+        val posts = listOf(post(1, null), post(2, quote + quote), post(3, quote))
+        assertEquals(mapOf(1L to listOf(2L, 3L)), repliesByPost(posts))
     }
 }
