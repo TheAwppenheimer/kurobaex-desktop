@@ -76,6 +76,20 @@ suspend fun runSmokeTest(
         val tab = browser.activeTab!!
         check(tab.replies[100L] == listOf(101L, 102L)) { "Wrong replies: ${tab.replies}" }
         check(browser.history.entries.size == 9) { "History has ${browser.history.entries.size} entries" }
+        val split = browser.options.split.value
+        val bounds = window.bounds
+        fun part(x: Double, y: Double) = Point((bounds.x + bounds.width * x).toInt(), (bounds.y + bounds.height * y).toInt())
+        val divider = 8 + (bounds.width - 16) * split / 1000 + 5
+        dragMouse(Point(bounds.x + divider, part(0.0, 0.5).y), part(0.5, 0.5))
+        until("the divider to move") { browser.options.split.value > split + 80 }
+        if (screenshots) screenshot("split")
+        browser.options.split.value = split
+        // The top bar moves the window, as a title bar does.
+        dragMouse(part(0.6, 0.03), part(0.55, 0.08))
+        until("the window to move") { window.x != bounds.x }
+        println("Smoke: divider and title bar ok, window moved by ${window.x - bounds.x}, ${window.y - bounds.y}")
+        window.location = bounds.location
+        delay(500)
         browser.history.togglePin(listOf(browser.history.find("test", 0)!!))
         check(browser.history.entries.first().thread == 0L) { "The pinned entry is not first" }
         showDrawer(true)
@@ -112,9 +126,15 @@ suspend fun runSmokeTest(
         // Everything below goes through Windows as real key presses and mouse moves, as a person would do it.
         val area = window.bounds
         fun at(x: Double, y: Double) = Point((area.x + area.width * x).toInt(), (area.y + area.height * y).toInt())
-        dragMouse(at(0.7, 0.45), at(0.35, 0.45))
-        until("the drag to go to the next file") { viewer.index == 1 }
-
+        until("the next file to be ready beside this one") { viewer.ready[1] == true }
+        check(viewer.index == 0 && viewer.player == null) { "The next video started too early" }
+        dragMouse(at(0.6, 0.45), at(0.5, 0.45))
+        until("a short drag to go to the next file") { viewer.index == 1 }
+        val switched = System.nanoTime()
+        check(viewer.ready[1] == true) { "The next file was loaded again" }
+        val shownBefore = viewer.framesShown
+        until("the video to start") { viewer.framesShown >= shownBefore + 2 }
+        println("Smoke: next video running ${(System.nanoTime() - switched) / 1_000_000} ms after the swipe")
         until("the video to play") { (viewer.player?.property("time-pos")?.toDoubleOrNull() ?: 0.0) > 0.5 }
         val player = viewer.player!!
         val before = viewer.framesShown

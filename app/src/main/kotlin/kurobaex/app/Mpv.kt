@@ -73,6 +73,9 @@ class MpvPlayer(
 ) {
     private val lock = Any()
     private var handle: Pointer? = null
+
+    /** Changes asked for while the player was still starting. */
+    private val early = LinkedHashMap<String, String>()
     private val wake = Semaphore(0)
 
     @Volatile private var closing = false
@@ -123,7 +126,10 @@ class MpvPlayer(
             verify(mpv.mpv_render_context_create(result, player, parameters(PARAM_API_TYPE to api)))
             context = result.value
             mpv.mpv_render_context_set_update_callback(context, onUpdate, null)
-            synchronized(lock) { handle = player }
+            synchronized(lock) {
+                handle = player
+                early.forEach { (name, value) -> mpv.mpv_set_property_string(player, name, value) }
+            }
             mpv.mpv_command(player, arrayOf("loadfile", file.absolutePath, null))
 
             val canvas = FrameMemory()
@@ -165,7 +171,8 @@ class MpvPlayer(
         }
     }
 
-    fun set(name: String, value: String) {
+    fun set(name: String, value: String): Unit = synchronized(lock) {
+        if (handle == null) early[name] = value
         use { mpv, player -> mpv.mpv_set_property_string(player, name, value) }
     }
 

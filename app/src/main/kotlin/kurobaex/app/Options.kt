@@ -23,6 +23,17 @@ class Option(private val key: String, default: Boolean, private val options: Opt
         }
 }
 
+/** A number that is saved as soon as it changes. */
+class Amount(private val key: String, default: Int, val range: IntRange, private val options: Options) {
+    private var current by mutableStateOf(options.saved[key]?.toIntOrNull()?.coerceIn(range) ?: default)
+    var value: Int
+        get() = current
+        set(new) {
+            current = new.coerceIn(range)
+            options.save(key, current.toString())
+        }
+}
+
 /** Settings of the side panel and the viewer. The defaults are KurobaEx's. */
 class Options(val saved: Map<String, String>, val save: (String, String) -> Unit) {
     private fun option(key: String, default: Boolean) = Option(key, default, this)
@@ -33,6 +44,15 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val drawerDeleteButton = option("drawer-delete-button", true)
     val restoreCatalog = option("restore-catalog", true)
     val restoreThread = option("restore-thread", true)
+
+    /** Everything on screen, in percent. */
+    val zoom = Amount("zoom", 100, 50..200, this)
+
+    /** Thumbnails in catalogs and threads. 100 is KurobaEx's largest size on a phone. */
+    val thumbnails = Amount("thumbnail-percent", 175, 75..250, this)
+
+    /** The catalog's share of the window, in tenths of a percent. */
+    val split = Amount("split", 333, 150..800, this)
 
     val transparency = option("viewer-transparency", false)
     val revealSpoilers = option("viewer-reveal-spoilers", true)

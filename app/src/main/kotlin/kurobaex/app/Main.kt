@@ -3,7 +3,6 @@ package kurobaex.app
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -11,7 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.KeyShortcut
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -20,8 +19,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -58,9 +57,6 @@ private fun setUpLogging(directory: File): Logger {
     }
     return logger
 }
-
-/** The zoom levels, in percent. */
-private val ZOOMS = 50..200
 
 /** 1200 x 800, or smaller when the screen without the taskbar has less room. */
 private fun startSize(): DpSize {
@@ -109,13 +105,6 @@ fun main(args: Array<String>) {
             }
         }
 
-        var zoom by remember { mutableStateOf(saved["zoom"]?.toIntOrNull()?.coerceIn(ZOOMS) ?: 100) }
-
-        fun changeZoom(value: Int) {
-            zoom = value.coerceIn(ZOOMS)
-            save("zoom", zoom.toString())
-        }
-
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
             scope.launch { dao.put(SettingEntity("theme", theme.name)) }
@@ -139,41 +128,51 @@ fun main(args: Array<String>) {
                         drawerOpen = false
                         true
                     }
-                    event.key == Key.Tab && event.isCtrlPressed -> {
+                    event.key == Key.F5 -> {
+                        browser.refresh()
+                        true
+                    }
+                    !event.isCtrlPressed || event.isAltPressed -> false
+                    event.key == Key.Tab -> {
                         browser.switchTab(if (event.isShiftPressed) -1 else 1)
                         true
                     }
-                    else -> false
+                    else -> {
+                        val zoom = browser.options.zoom
+                        when (event.key) {
+                            Key.W -> browser.activeTab?.let(browser::closeTab)
+                            Key.T -> toggleTheme()
+                            Key.B -> drawerOpen = !drawerOpen
+                            Key.Comma -> section = if (section == Section.SETTINGS) Section.BROWSE else Section.SETTINGS
+                            Key.Equals, Key.Plus, Key.NumPadAdd -> zoom.value += 10
+                            Key.Minus, Key.NumPadSubtract -> zoom.value -= 10
+                            Key.Zero, Key.NumPad0 -> zoom.value = 100
+                            else -> return@Window false
+                        }
+                        true
+                    }
                 }
             },
         ) {
-            MenuBar {
-                Menu("File", mnemonic = 'F') {
-                    Item("Settings", shortcut = KeyShortcut(Key.Comma, ctrl = true)) { section = Section.SETTINGS }
-                    Item("Exit", onClick = ::exitApplication)
-                }
-                Menu("View", mnemonic = 'V') {
-                    Item("Refresh", shortcut = KeyShortcut(Key.F5)) { browser.refresh() }
-                    Item("Larger", shortcut = KeyShortcut(Key.Equals, ctrl = true)) { changeZoom(zoom + 10) }
-                    Item("Smaller", shortcut = KeyShortcut(Key.Minus, ctrl = true)) { changeZoom(zoom - 10) }
-                    Item("Normal size", shortcut = KeyShortcut(Key.Zero, ctrl = true)) { changeZoom(100) }
-                    Item("History and menu", shortcut = KeyShortcut(Key.B, ctrl = true)) {
-                        drawerOpen = !drawerOpen
-                    }
-                    Item("Switch light or dark theme", shortcut = KeyShortcut(Key.T, ctrl = true)) { toggleTheme() }
-                }
-                Menu("Tabs", mnemonic = 'T') {
-                    Item("Close tab", shortcut = KeyShortcut(Key.W, ctrl = true)) {
-                        browser.activeTab?.let(browser::closeTab)
-                    }
-                    Item("Next tab (Ctrl+Tab)") { browser.switchTab(1) }
-                    Item("Previous tab (Ctrl+Shift+Tab)") { browser.switchTab(-1) }
+            val frameless = remember { FramelessWindow.of(window) }
+            val maximized = windowState.placement == WindowPlacement.Maximized
+            val actions = remember(maximized) {
+                frameless?.let {
+                    WindowActions(
+                        maximized,
+                        onDrag = it::startDrag,
+                        onMinimize = { windowState.isMinimized = true },
+                        onMaximize = {
+                            windowState.placement = if (maximized) WindowPlacement.Floating else WindowPlacement.Maximized
+                        },
+                        onClose = ::exitApplication,
+                    )
                 }
             }
 
             val density = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(density.density * zoom / 100f, density.fontScale),
+                LocalDensity provides Density(density.density * browser.options.zoom.value / 100f, density.fontScale),
             ) {
                 MainScreen(
                     catalogView = catalogView,
@@ -184,6 +183,8 @@ fun main(args: Array<String>) {
                     theme = theme,
                     section = section,
                     drawerOpen = drawerOpen,
+                    window = actions,
+                    minimized = windowState.isMinimized,
                     proxy = proxy,
                     browser = browser,
                     onSection = { section = it },
@@ -197,10 +198,6 @@ fun main(args: Array<String>) {
                         }
                     },
                 )
-
-                browser.viewer?.let { viewer ->
-                    key(viewer) { KurobaMaterial(theme) { MediaViewer(theme, browser, viewer, windowState.isMinimized) { browser.viewer = null } } }
-                }
             }
 
             if (smokeTest) {

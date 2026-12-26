@@ -3,8 +3,12 @@ package kurobaex.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,16 +20,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.RadioButton
+import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,9 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.awt.Cursor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kurobaex.core.KurobaTheme
@@ -71,6 +85,8 @@ fun MainScreen(
     theme: KurobaTheme,
     section: Section,
     drawerOpen: Boolean,
+    window: WindowActions?,
+    minimized: Boolean,
     proxy: ProxyConfig?,
     browser: Browser,
     onSection: (Section) -> Unit,
@@ -81,15 +97,21 @@ fun MainScreen(
     KurobaMaterial(theme) {
         Surface(Modifier.fillMaxSize()) {
             Column {
-                BoardBar(theme, browser, section, onSection) { onDrawer(true) }
-                when (section) {
-                    Section.SETTINGS -> SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
-                    else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
+                BoardBar(theme, browser, section, window, onSection) { onDrawer(!drawerOpen) }
+                // Everything else opens below the top bar, so the window can always be moved and closed.
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (section) {
+                        Section.SETTINGS ->
+                            SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
+                        else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
+                    }
+                    browser.viewer?.let { viewer ->
+                        key(viewer) { MediaViewer(theme, browser, viewer, minimized) { browser.viewer = null } }
+                    }
+                    if (drawerOpen) {
+                        Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }
+                    }
                 }
-            }
-            // The box lets the panel keep its own width; Surface would stretch it over the window.
-            if (drawerOpen) {
-                Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }
             }
         }
     }
@@ -104,7 +126,11 @@ private fun SplitPanes(
     catalogView: CatalogView,
     onCatalogView: (CatalogView) -> Unit,
 ) {
-    var fraction by remember { mutableStateOf(1f / 3f) }
+    val split = browser.options.split
+    var fraction by remember { mutableStateOf(split.value / 1000f) }
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    var moving by remember { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val total = maxWidth
@@ -114,15 +140,34 @@ private fun SplitPanes(
             val left = Modifier.width(total * fraction)
             if (section == Section.BROWSE) CatalogPane(theme, browser, catalogView, onCatalogView, left)
             else Placeholder(theme, "${section.title}: not built yet", left)
+            // Drag to resize; a double-click goes back to one third. The place is remembered.
             Box(
-                Modifier.width(6.dp).fillMaxHeight().background(Color(theme.divider))
+                Modifier.width(10.dp).fillMaxHeight()
+                    .background(Color(if (hovered || moving) theme.accent else theme.backSecondary))
+                    .hoverable(source)
+                    .pointerHoverIcon(PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)))
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            fraction = 1f / 3f
+                            split.value = 333
+                        })
+                    }
                     .draggable(
                         orientation = Orientation.Horizontal,
                         state = rememberDraggableState { delta ->
-                            fraction = (fraction + delta / totalPixels).coerceIn(0.2f, 0.8f)
+                            fraction = (fraction + delta / totalPixels).coerceIn(0.15f, 0.8f)
+                        },
+                        onDragStarted = { moving = true },
+                        onDragStopped = {
+                            moving = false
+                            split.value = (fraction * 1000).roundToInt()
                         },
                     ),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                // A small grip, so it is clear that this can be moved.
+                Box(Modifier.width(3.dp).height(48.dp).background(Color(theme.textHint), CircleShape))
+            }
             ThreadPane(theme, browser, Modifier.weight(1f))
         }
     }
@@ -151,10 +196,12 @@ private fun SettingsPane(
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onBack) { Text("Back to browsing") }
         Text("Appearance", color = Color(theme.accent))
         Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
+        AmountSlider("Thumbnail size", browser.options.thumbnails)
+        AmountSlider("Size of everything", browser.options.zoom)
 
         Text("Proxy (one for all sites; per-site proxies are not built yet)", color = Color(theme.accent))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -220,5 +267,19 @@ private fun SettingsPane(
 
         Box(Modifier.height(8.dp))
         Text(status)
+    }
+}
+
+@Composable
+private fun AmountSlider(title: String, amount: Amount) {
+    // Applied on release: changing the size while dragging would move the slider away from the mouse.
+    var chosen by remember(amount.value) { mutableStateOf(amount.value.toFloat()) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$title: ${chosen.roundToInt()}%", Modifier.width(230.dp))
+        Slider(
+            chosen, { chosen = it }, Modifier.width(260.dp),
+            valueRange = amount.range.first.toFloat()..amount.range.last.toFloat(),
+            onValueChangeFinished = { amount.value = (chosen / 5).roundToInt() * 5 },
+        )
     }
 }

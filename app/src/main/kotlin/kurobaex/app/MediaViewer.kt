@@ -1,6 +1,7 @@
 package kurobaex.app
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -26,13 +27,16 @@ import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -53,7 +57,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -62,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
@@ -88,6 +95,12 @@ private val SHADE = Color(0x80000000)
 /** The thread stays visible behind the viewer, dimmed. */
 private val BACKDROP = Color(0xD9000000)
 
+/** How far a file must be pulled to go to the next one. */
+private val SWIPE_DISTANCE = 45.dp
+
+/** A flick faster than this, per second, goes to the next file whatever the distance. */
+private val SWIPE_SPEED = 350.dp
+
 /** One file, with the post it belongs to when that is known. */
 class MediaItem(val image: PostImage, val board: Board?, val post: Long?)
 
@@ -99,8 +112,14 @@ class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, p
     /** A click on the picture hides and shows everything around it. */
     var controlsVisible by mutableStateOf(true)
 
-    /** Raised by the reload button, to load the file from the site again. */
-    var reloads by mutableStateOf(0)
+    /** How often each file was reloaded. A new number makes the viewer load it from the site again. */
+    val reloads = mutableStateMapOf<Int, Int>()
+
+    /** Files that are on screen, or waiting just beside it ready to be shown. */
+    val ready = mutableStateMapOf<Int, Boolean>()
+
+    /** What the video on screen is doing. */
+    var playback by mutableStateOf<Playback?>(null)
     val downloaded = mutableSetOf<Int>()
 
     /** Where each video was left, unless videos always start from the beginning. */
@@ -167,14 +186,17 @@ class SoundState(options: Options) {
 fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBackground: Boolean, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
+    val speed = remember { VelocityTracker() }
     var width by remember { mutableStateOf(1) }
-    val item = state.items[state.index]
+    var seeking by remember { mutableStateOf<Float?>(null) }
+    val swipeDistance = with(LocalDensity.current) { SWIPE_DISTANCE.toPx() }
+    val swipeSpeed = with(LocalDensity.current) { SWIPE_SPEED.toPx() }
 
-    // Files next to this one are fetched early, so moving to them is instant.
-    LaunchedEffect(state.index) {
-        delay(600)
-        val reach = if (browser.options.preloadTwo.on) 2 else 1
-        for (step in 1..reach) for (index in listOf(state.index + step, state.index - step)) {
+    // The files beside this one are kept ready by their own pages. With this on, the next two are fetched too.
+    LaunchedEffect(state.index, browser.options.preloadTwo.on) {
+        if (!browser.options.preloadTwo.on) return@LaunchedEffect
+        snapshotFlow { state.ready[state.index] }.first { it == true }
+        for (index in listOf(state.index + 2, state.index - 2)) {
             val near = state.items.getOrNull(index)?.image ?: continue
             if (near.extension.lowercase() !in videoTypes + imageTypes) continue
             try {
@@ -187,32 +209,57 @@ fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBack
         }
     }
 
+    fun onDrag(amount: Float) {
+        speed.addPosition(System.currentTimeMillis(), Offset(drag.value + amount, 0f))
+        scope.launch { drag.snapTo(drag.value + amount) }
+    }
+
+    // A short pull is enough, and a quick flick needs even less.
     fun endDrag() {
         val moved = drag.value
-        val step = if (moved < 0) 1 else -1
+        val velocity = speed.calculateVelocity().x
+        speed.resetTracking()
+        val step = when {
+            abs(velocity) > swipeSpeed && velocity * moved > 0 -> if (velocity < 0) 1 else -1
+            abs(moved) > swipeDistance -> if (moved < 0) 1 else -1
+            else -> 0
+        }
         scope.launch {
-            if (abs(moved) > width * 0.15f && state.index + step in state.items.indices) {
-                drag.animateTo(if (moved < 0) -width.toFloat() else width.toFloat())
+            if (step != 0 && state.index + step in state.items.indices) {
+                // The next file takes over at once; the slide only finishes the movement.
                 state.move(step)
-                drag.snapTo(0f)
-            } else {
-                drag.animateTo(0f)
+                drag.snapTo(moved + step * width)
             }
+            drag.animateTo(0f, tween(160))
         }
     }
 
     Box(
-        Modifier.fillMaxSize().background(BACKDROP).onSizeChanged { width = it.width.coerceAtLeast(1) }
+        Modifier.fillMaxSize().background(BACKDROP).clipToBounds()
+            .onSizeChanged { width = it.width.coerceAtLeast(1) }
             // Also keeps clicks from reaching the screen underneath.
             .pointerInput(state) { detectTapGestures { state.controlsVisible = !state.controlsVisible } },
     ) {
-        // The position is part of the key: two posts can hold the same file.
-        key(state.index, state.reloads) {
-            MediaContent(
-                theme, browser, state, item.image, inBackground,
-                Modifier.fillMaxSize().offset { IntOffset(drag.value.roundToInt(), 0) },
-                onDrag = { amount -> scope.launch { drag.snapTo(drag.value + amount) } },
-                onDragEnd = ::endDrag,
+        // The files on both sides wait just outside the screen, already loaded.
+        for (index in state.index - 1..state.index + 1) {
+            val near = state.items.getOrNull(index) ?: continue
+            // The position is part of the key: two posts can hold the same file.
+            key(index, state.reloads[index] ?: 0) {
+                MediaContent(
+                    theme, browser, state, index, near.image, inBackground,
+                    Modifier.fillMaxSize().offset { IntOffset(((index - state.index) * width + drag.value).roundToInt(), 0) },
+                    ::onDrag, ::endDrag,
+                )
+            }
+        }
+        if (state.controlsVisible && state.player != null) {
+            Controls(
+                theme, state, state.playback, seeking, Modifier.align(Alignment.BottomCenter),
+                onDrag = { seeking = it },
+                onDragEnd = {
+                    seeking?.let { state.player?.command("seek", it.toString(), "absolute") }
+                    seeking = null
+                },
             )
         }
         if (state.controlsVisible) {
@@ -302,7 +349,7 @@ private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier
             IconAction("reload", "Download the file again and show it", Color.White, round, 26.dp) {
                 browser.forgetMedia(item.image.imageUrl)
                 state.positions.remove(state.index)
-                state.reloads++
+                state.reloads[state.index] = (state.reloads[state.index] ?: 0) + 1
             }
             IconAction(if (done) "done" else "download", "Download", Color.White, round, 26.dp, enabled = !busy && !done) {
                 busy = true
@@ -340,20 +387,26 @@ private fun MediaContent(
     theme: KurobaTheme,
     browser: Browser,
     state: ViewerState,
+    index: Int,
     image: PostImage,
     inBackground: Boolean,
     modifier: Modifier,
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    val active = index == state.index
     val type = image.extension.lowercase()
     var file by remember { mutableStateOf<File?>(null) }
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var hidden by remember { mutableStateOf(image.spoiler && !browser.options.revealSpoilers.on) }
 
+    DisposableEffect(Unit) { onDispose { state.ready.remove(index) } }
+    LaunchedEffect(error, hidden) { if (error != null || hidden) state.ready[index] = true }
     LaunchedEffect(hidden) {
         if (hidden) return@LaunchedEffect
+        // The file being looked at always goes first.
+        snapshotFlow { index == state.index || state.ready[state.index] == true }.first { it }
         if (type !in videoTypes && type !in imageTypes) {
             error = ".$type files cannot be shown yet. You can still download this one."
             return@LaunchedEffect
@@ -364,7 +417,7 @@ private fun MediaContent(
                 bitmap = withContext(Dispatchers.IO) {
                     SkiaImage.makeFromEncoded(loaded.readBytes()).toComposeImageBitmap()
                 }
-                state.shownImage = bitmap
+                state.ready[index] = true
             } else {
                 file = loaded
             }
@@ -375,10 +428,13 @@ private fun MediaContent(
         }
     }
 
+    if (active) SideEffect { state.shownImage = bitmap }
+    val pull by rememberUpdatedState(onDrag)
+    val pullEnd by rememberUpdatedState(onDragEnd)
     val swipe = Modifier.pointerInput(Unit) {
-        detectDragGestures(onDragEnd = onDragEnd, onDragCancel = onDragEnd) { change, amount ->
+        detectDragGestures(onDragEnd = { pullEnd() }, onDragCancel = { pullEnd() }) { change, amount ->
             change.consume()
-            onDrag(amount.x)
+            pull(amount.x)
         }
     }
     val picture = bitmap
@@ -390,7 +446,7 @@ private fun MediaContent(
             val paper = if (browser.options.transparency.on) null else Color(theme.back)
             ZoomableImage(picture, paper, modifier, onDrag, onDragEnd)
         }
-        video != null -> VideoPlayer(theme, browser.options, state, video, inBackground, modifier.then(swipe)) { error = it }
+        video != null -> VideoPlayer(browser.options, state, index, video, inBackground, modifier.then(swipe)) { error = it }
         else -> Centred(modifier.then(swipe)) { CircularProgressIndicator() }
     }
 }
@@ -400,26 +456,27 @@ private fun Centred(modifier: Modifier, content: @Composable () -> Unit) {
     Box(modifier, contentAlignment = Alignment.Center) { content() }
 }
 
-private class Playback(val position: Float, val length: Float, val paused: Boolean, val hasSound: Boolean)
+class Playback(val position: Float, val length: Float, val paused: Boolean, val hasSound: Boolean)
 
 @Composable
 private fun VideoPlayer(
-    theme: KurobaTheme,
     options: Options,
     state: ViewerState,
+    index: Int,
     file: File,
     inBackground: Boolean,
     modifier: Modifier,
     onError: (String) -> Unit,
 ) {
+    val active = index == state.index
     var frame by remember { mutableStateOf<SkiaImage?>(null) }
-    var playback by remember { mutableStateOf<Playback?>(null) }
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val index = remember { state.index }
+    val isActive by rememberUpdatedState(active)
 
     val player = remember {
         val waiting = AtomicReference<SkiaImage?>(null)
         val settings = buildMap {
+            // A video beside the screen shows its first picture and waits.
+            put("pause", if (active) "no" else "yes")
             put("mute", if (state.muted) "yes" else "no")
             put("volume", state.volume.toString())
             put("loop-file", if (options.loop.on) "inf" else "no")
@@ -438,7 +495,8 @@ private fun VideoPlayer(
                         waiting.getAndSet(null)?.let { newest ->
                             frame?.close()
                             frame = newest
-                            state.framesShown++
+                            state.ready[index] = true
+                            if (isActive) state.framesShown++
                         }
                     }
                 }
@@ -447,22 +505,33 @@ private fun VideoPlayer(
         )
     }
 
-    DisposableEffect(player) {
-        state.player = player
+    DisposableEffect(player) { onDispose { player.close() } }
+    DisposableEffect(player, active) {
+        if (active) {
+            state.playback = null
+            state.player = player
+            player.set("mute", if (state.muted) "yes" else "no")
+            player.set("volume", state.volume.toString())
+            player.set("pause", "no")
+        }
         onDispose {
-            playback?.let { state.positions[index] = it.position.toString() }
-            if (state.player === player) state.player = null
-            player.close()
+            if (active) {
+                state.playback?.let { state.positions[index] = it.position.toString() }
+                player.set("pause", "yes")
+                if (options.resetToStart.on) player.command("seek", "0", "absolute")
+                if (state.player === player) state.player = null
+            }
         }
     }
     LaunchedEffect(options.loop.on) { player.set("loop-file", if (options.loop.on) "inf" else "no") }
     LaunchedEffect(inBackground) {
         if (inBackground && options.pauseInBackground.on) player.set("pause", "yes")
     }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, active) {
+        if (!active) return@LaunchedEffect
         var checks = 0
         while (true) {
-            playback = withContext(Dispatchers.IO) {
+            val now = withContext(Dispatchers.IO) {
                 val length = player.property("duration")?.toFloatOrNull() ?: return@withContext null
                 Playback(
                     position = player.property("time-pos")?.toFloatOrNull() ?: 0f,
@@ -471,7 +540,8 @@ private fun VideoPlayer(
                     hasSound = player.property("aid").let { it != null && it != "no" },
                 )
             }
-            if (++checks == 15 && playback == null && player.property("idle-active") == "yes") {
+            state.playback = now
+            if (++checks == 15 && now == null && player.property("idle-active") == "yes") {
                 onError("This video could not be played.")
             }
             delay(200)
@@ -494,16 +564,6 @@ private fun VideoPlayer(
             }
         }
         if (frame == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
-        if (state.controlsVisible) {
-            Controls(
-                theme, state, playback, dragging, Modifier.align(Alignment.BottomCenter),
-                onDrag = { dragging = it },
-                onDragEnd = {
-                    dragging?.let { player.command("seek", it.toString(), "absolute") }
-                    dragging = null
-                },
-            )
-        }
     }
 }
 

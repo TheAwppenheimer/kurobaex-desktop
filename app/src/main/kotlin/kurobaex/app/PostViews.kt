@@ -57,11 +57,11 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, a
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PostThumbnail(browser, board, null, post, all, Modifier.size(100.dp))
+        PostThumbnail(browser, board, null, post, all, thumbnailSize(browser, post))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
             Details(theme, post, inCatalog = true)
-            CatalogComment(theme, post, 5)
+            CatalogComment(theme, post, 8)
         }
     }
 }
@@ -78,7 +78,7 @@ fun CatalogCard(
     onClick: () -> Unit,
 ) {
     Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp)) {
-        PostThumbnail(browser, board, null, post, all, Modifier.fillMaxWidth().height(130.dp))
+        PostThumbnail(browser, board, null, post, all, Modifier.fillMaxWidth().height((130 * browser.options.thumbnails.value / 100).dp))
         Text(
             "R: ${post.replies}  I: ${post.imageCount}" + flags(post),
             Modifier.padding(top = 4.dp), color = Color(theme.textHint), fontSize = 12.sp,
@@ -96,7 +96,7 @@ fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post)
         Modifier.fillMaxWidth().background(background).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PostThumbnail(browser, tab.board, tab, post, tab.posts.items, Modifier.size(100.dp))
+        PostThumbnail(browser, tab.board, tab, post, tab.posts.items, thumbnailSize(browser, post))
         Column(Modifier.weight(1f)) {
             SelectionContainer {
                 Column {
@@ -189,6 +189,16 @@ private fun commentText(
             withLink(LinkAnnotation.Clickable("$index", TextLinkStyles(style)) { action() }) { append(span.text + suffix) }
         }
     }
+}
+
+/** The chosen size for the longer side, and the picture's own shape. */
+private fun thumbnailSize(browser: Browser, post: Post): Modifier {
+    val longest = browser.options.thumbnails.value.toFloat()
+    val image = post.image ?: return Modifier
+    if (image.width <= 0 || image.height <= 0 || image.spoiler) return Modifier.size(longest.dp)
+    val scale = longest / maxOf(image.width, image.height)
+    // Very long pictures keep a side that can still be clicked.
+    return Modifier.size((image.width * scale).coerceAtLeast(30f).dp, (image.height * scale).coerceAtLeast(30f).dp)
 }
 
 @Composable

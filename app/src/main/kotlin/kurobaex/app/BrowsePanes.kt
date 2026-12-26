@@ -74,13 +74,22 @@ enum class CatalogView(val title: String) {
 
 /** The bar across the top: the history button, a tab for each open board, and the other screens. */
 @Composable
-fun BoardBar(theme: KurobaTheme, browser: Browser, section: Section, onSection: (Section) -> Unit, onDrawer: () -> Unit) {
+fun BoardBar(
+    theme: KurobaTheme,
+    browser: Browser,
+    section: Section,
+    window: WindowActions?,
+    onSection: (Section) -> Unit,
+    onDrawer: () -> Unit,
+) {
     val tint = Color(theme.textPrimary)
     Row(
-        Modifier.fillMaxWidth().height(42.dp).background(Color(theme.backSecondary)),
+        Modifier.fillMaxWidth().height(42.dp).background(Color(theme.backSecondary))
+            .then(if (window != null) Modifier.windowHandle(window) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconAction("menu", "History and menu", tint, onClick = onDrawer)
+        Text("KurobaEx", Modifier.padding(start = 2.dp, end = 12.dp), color = Color(theme.textHint), fontSize = 13.sp)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f, fill = false)) {
                 items(browser.boardTabs) { tab ->
@@ -88,6 +97,7 @@ fun BoardBar(theme: KurobaTheme, browser: Browser, section: Section, onSection: 
                         theme, "/${tab.board.code}/",
                         active = tab == browser.activeBoard && !browser.choosingBoard && section == Section.BROWSE,
                         onClick = {
+                            browser.viewer = null
                             onSection(Section.BROWSE)
                             browser.activate(tab)
                         },
@@ -96,15 +106,18 @@ fun BoardBar(theme: KurobaTheme, browser: Browser, section: Section, onSection: 
                 }
             }
             IconAction("add", "Open another board", tint) {
+                browser.viewer = null
                 onSection(Section.BROWSE)
                 browser.choosingBoard = true
             }
         }
         listOf(Section.BOOKMARKS, Section.SETTINGS).forEach { other ->
             IconAction(other.icon, other.title, if (section == other) Color(theme.accent) else tint) {
+                browser.viewer = null
                 onSection(if (section == other) Section.BROWSE else other)
             }
         }
+        if (window != null) WindowButtons(window, tint)
     }
 }
 
@@ -191,7 +204,10 @@ private fun CatalogBar(
     var asking by remember { mutableStateOf<Ask?>(null) }
     val page = Chan4.boardPage(tab.board.code)
 
-    PaneBar(theme, "/${tab.board.code}/  ${tab.board.title}", browser.order.title) {
+    PaneBar(
+        theme, "/${tab.board.code}/  ${tab.board.title}", browser.order.title,
+        onBack = { browser.choosingBoard = true },
+    ) {
         IconAction("search", "Search this board", tint) { tab.search = if (tab.search == null) "" else null }
         IconAction("reload", "Refresh", tint) { browser.reloadCatalog(tab) }
         Box {
@@ -272,15 +288,18 @@ private fun Catalog(
 ) {
     val board = tab.board
     val gap = Arrangement.spacedBy(6.dp)
+    val size = browser.options.thumbnails.value
+    val cell = (160 * size / 175).coerceAtLeast(130).dp
+    val cardHeight = (170 + 130 * size / 100).dp
     when (view) {
         CatalogView.LIST ->
             ScrollingList(threads, tab.listState) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
         CatalogView.GRID -> Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                GridCells.Adaptive(160.dp), Modifier.fillMaxSize().padding(end = 10.dp), tab.gridState,
+                GridCells.Adaptive(cell), Modifier.fillMaxSize().padding(end = 10.dp), tab.gridState,
                 PaddingValues(6.dp), verticalArrangement = gap, horizontalArrangement = gap,
             ) {
-                items(threads) { CatalogCard(theme, browser, board, it, threads, Modifier.height(300.dp)) { onOpen(it) } }
+                items(threads) { CatalogCard(theme, browser, board, it, threads, Modifier.height(cardHeight)) { onOpen(it) } }
             }
             VerticalScrollbar(
                 rememberScrollbarAdapter(tab.gridState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
@@ -288,7 +307,7 @@ private fun Catalog(
         }
         // Compose has no scrollbar for this layout; the mouse wheel works.
         CatalogView.STAGGER -> LazyVerticalStaggeredGrid(
-            StaggeredGridCells.Adaptive(160.dp), Modifier.fillMaxSize(), tab.staggeredState,
+            StaggeredGridCells.Adaptive(cell), Modifier.fillMaxSize(), tab.staggeredState,
             contentPadding = PaddingValues(6.dp), verticalItemSpacing = 6.dp, horizontalArrangement = gap,
         ) {
             items(threads) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
@@ -404,11 +423,18 @@ fun QuotePopup(theme: KurobaTheme, browser: Browser, tab: ThreadTab, onShowInThr
 }
 
 @Composable
-private fun PaneBar(theme: KurobaTheme, title: String, subtitle: String? = null, actions: @Composable () -> Unit) {
+private fun PaneBar(
+    theme: KurobaTheme,
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().background(Color(theme.primary)).padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onBack != null) IconAction("back", "Back to the list of boards", Color(theme.textPrimary), onClick = onBack)
         Column(Modifier.weight(1f).heightIn(min = 40.dp), verticalArrangement = Arrangement.Center) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = Color(theme.textHint), fontSize = 12.sp)

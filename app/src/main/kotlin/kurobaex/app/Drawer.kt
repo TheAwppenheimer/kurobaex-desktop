@@ -211,11 +211,11 @@ private fun ColumnScope.HistoryItems(
         val end = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         if (browser.options.drawerGrid.on) {
             val state = rememberLazyGridState()
-            LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxSize().padding(end = 8.dp), state) {
+            LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(end = 8.dp), state) {
                 items(entries, key = { "${it.board}/${it.thread}" }) { entry ->
                     HistoryEntry(theme, browser, entry, selected, onOpen, onSelect) {
                         Column(Modifier.fillMaxWidth().padding(2.dp)) {
-                            Picture(theme, browser, entry, Modifier.fillMaxWidth().height(64.dp))
+                            Picture(theme, browser, entry, Modifier.fillMaxWidth().height(104.dp))
                             Text(
                                 entry.title, Modifier.fillMaxWidth(), maxLines = 4, fontSize = 12.sp, lineHeight = 15.sp,
                                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -231,7 +231,7 @@ private fun ColumnScope.HistoryItems(
                 items(entries, key = { "${it.board}/${it.thread}" }) { entry ->
                     HistoryEntry(theme, browser, entry, selected, onOpen, onSelect) {
                         Row(Modifier.fillMaxWidth().padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Picture(theme, browser, entry, Modifier.size(52.dp).clip(CircleShape))
+                            Picture(theme, browser, entry, Modifier.size(72.dp).clip(CircleShape))
                             Text(
                                 entry.title, Modifier.padding(start = 8.dp), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
