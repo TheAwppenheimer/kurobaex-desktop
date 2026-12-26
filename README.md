@@ -13,5 +13,8 @@ An unofficial Windows 10/11 port of [KurobaEx](https://github.com/K1rakishou/Kur
 ## Shortcuts
 Ctrl+, settings, Ctrl+B side panel, Ctrl+T theme.
 
+## Portable version
+Unzip the portable download and run `KurobaEx Desktop.exe`. Settings and logs are kept in its `data` folder.
+
 ## Installing
 Download the installers from a successful build (see `BUILD.md`). Windows may warn that the publisher is unknown, because the installer is not code-signed.

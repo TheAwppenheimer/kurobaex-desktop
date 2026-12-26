@@ -23,6 +23,29 @@ jobs:
         run: gradle :app:run --args=--smoke-test
       - name: Build installers
         run: gradle :app:packageMsi :app:packageExe
+      - name: Build the portable version
+        shell: pwsh
+        run: |
+          gradle :app:createDistributable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory portable, check | Out-Null
+          Copy-Item -Recurse "app/build/compose/binaries/main/app/KurobaEx Desktop" portable
+          Set-Content "portable/KurobaEx Desktop/portable.txt" "Settings are kept in the data folder beside the program. Delete this file to use your Windows user folder instead."
+          Copy-Item COPYING.txt "portable/KurobaEx Desktop"
+      - name: Check that the portable version starts and keeps data in its own folder
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse "portable/KurobaEx Desktop" check
+          $run = Start-Process "check/KurobaEx Desktop/KurobaEx Desktop.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $run.WaitForExit(120000)) { $run.Kill(); throw "The app did not close" }
+          if ($run.ExitCode -ne 0) { throw "Exit code $($run.ExitCode)" }
+          if (-not (Test-Path "check/KurobaEx Desktop/data/kurobaex.db")) { throw "No database in the data folder" }
+          Write-Host "Portable check passed"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KurobaEx-Desktop-portable
+          path: portable
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: KurobaEx-Desktop-installers

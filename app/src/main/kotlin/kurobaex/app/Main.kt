@@ -25,6 +25,11 @@ import java.util.logging.Logger
 import java.util.logging.SimpleFormatter
 
 private fun dataDirectory(): File {
+    // Portable mode: a file named portable.txt beside the .exe keeps all data in that folder.
+    val programFolder = System.getProperty("jpackage.app-path")?.let { File(it).parentFile }
+    if (programFolder != null && File(programFolder, "portable.txt").exists()) {
+        return File(programFolder, "data").apply { mkdirs() }
+    }
     val base = System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")
     return File(base, "KurobaExDesktop").apply { mkdirs() }
 }
