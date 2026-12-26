@@ -8,3 +8,5 @@
 - User ran the connection test on their PC: 4chan reported 77 boards.
 - Trial: copied KurobaEx core-parser. Two files needed Android logging removed; its 11 tests pass.
 - Adapted the 4chan reader into the `sites` module with simplified data models; added board list, catalog, thread and thumbnails.
+- User confirmed boards, threads and thumbnails load on their PC.
+- Trials passed on the build server: image and video in a viewer window (screenshots checked), and the browser window returning a cookie from a test page. No real Cloudflare check has been tried.

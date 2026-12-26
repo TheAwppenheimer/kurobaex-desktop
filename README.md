@@ -2,7 +2,7 @@
 
 An unofficial Windows 10/11 port of [KurobaEx](https://github.com/K1rakishou/Kuroba-Experimental), written in Kotlin with Compose Desktop. Licensed under GPLv3 (see `COPYING.txt`). Original work and theme colors are by K1rakishou and contributors.
 
-**Status: early foundation.** It builds and starts on GitHub's Windows server; it has not yet been tried on a Windows 10 or 11 PC. First browsing works for 4chan only: board list, catalog, thread and thumbnails.
+**Status: early foundation.** It builds and starts on GitHub's Windows server; it has not yet been tried on a Windows 10 or 11 PC. First browsing works for 4chan only: board list, catalog, thread, thumbnails, full images and video.
 
 ## What the code contains
 - Main window with a side panel and two resizable panes: boards and catalog on the left, the thread on the right
