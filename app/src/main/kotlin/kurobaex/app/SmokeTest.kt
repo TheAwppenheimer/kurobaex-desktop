@@ -7,13 +7,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kurobaex.sites.Board
+import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import okhttp3.Request
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Robot
 import java.awt.Toolkit
+import java.awt.Window
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.image.BufferedImage
@@ -34,6 +37,8 @@ suspend fun runSmokeTest(
     browser: Browser,
     samples: File,
     showView: (CatalogView) -> Unit,
+    showDrawer: (Boolean) -> Unit,
+    window: Window,
     screenshots: Boolean,
 ) {
     dao.put(SettingEntity("smoke-test", "ok"))
@@ -62,7 +67,7 @@ suspend fun runSmokeTest(
         val posts = File(samples, "thread.json").reader().use { Chan4.readThread(it, board) }.map { post ->
             post.copy(image = post.image?.copy(thumbnailUrl = "$root/sample.png", imageUrl = "$root/sample.png"))
         }
-        browser.showSamples(board, (0L..6L).map { posts[0].copy(number = 100 + it, subject = "Sample thread ${it + 1}") }, posts)
+        browser.showSamples(listOf(board, Board("other", "Second board", true, -1)), (0L..6L).map { posts[0].copy(number = 100 + it, subject = "Sample thread ${it + 1}") }, posts)
         for (view in CatalogView.entries) {
             showView(view)
             delay(1_500)
@@ -70,6 +75,18 @@ suspend fun runSmokeTest(
         }
         val tab = browser.activeTab!!
         check(tab.replies[100L] == listOf(101L, 102L)) { "Wrong replies: ${tab.replies}" }
+        check(browser.history.entries.size == 9) { "History has ${browser.history.entries.size} entries" }
+        browser.history.togglePin(listOf(browser.history.find("test", 0)!!))
+        check(browser.history.entries.first().thread == 0L) { "The pinned entry is not first" }
+        showDrawer(true)
+        delay(1_500)
+        if (screenshots) screenshot("drawer")
+        press(KeyEvent.VK_ESCAPE)
+        delay(500)
+        browser.sortBy(CatalogOrder.NEWEST)
+        check(browser.openIdentifier("/other/")) { "Could not open a board by name" }
+        check(browser.boardTabs.size == 2 && browser.activeBoard?.board?.code == "other") { "Board tabs went wrong" }
+
         browser.follow(tab, PostLink(101))
         delay(1_000)
         if (screenshots) screenshot("popup")
@@ -81,8 +98,10 @@ suspend fun runSmokeTest(
         withTimeout(5_000) { while (dao.get("tabs")?.contains("Sample thread 6") != true) delay(50) }
         println("Smoke: catalog, tabs and popup ok")
 
-        val items = listOf("png", "webm").map { PostImage("sample", it, "", "$root/sample.$it", false, 39_000) }
-        browser.showMedia(items, 0)
+        val items = listOf("png", "webm").map {
+            MediaItem(PostImage("sample", it, "", "$root/sample.$it", false, 39_000, 640, 480), board, 100L)
+        }
+        browser.showMedia(items, 0, browser.activeTab)
         val viewer = browser.viewer!!
         withTimeout(20_000) { while (viewer.shownImage == null) delay(100) }
         check(viewer.shownImage!!.width == 640) { "Wrong image size" }
@@ -90,42 +109,47 @@ suspend fun runSmokeTest(
         println("Smoke: image ok")
         if (screenshots) screenshot("image")
 
-        viewer.move(1)
-        withTimeout(30_000) {
-            while ((viewer.video?.property("time-pos")?.toDoubleOrNull() ?: 0.0) < 0.5) delay(100)
-        }
-        check(viewer.video!!.property("vo-configured") == "yes") { "Video plays but nothing is drawn" }
-        println("Smoke: video ok, drawn with ${viewer.video!!.property("current-vo")}")
-        // Real key presses and a real click, sent through Windows, as a person would.
-        val video = viewer.video!!
-        suspend fun expect(name: String, value: String) = try {
-            withTimeout(5_000) { while (video.property(name) != value) delay(50) }
-        } catch (late: TimeoutCancellationException) {
-            error("Expected $name to be $value, but it is ${video.property(name)}")
-        }
-        check(video.property("aid") == "1") { "The sound track was not found" }
+        // Everything below goes through Windows as real key presses and mouse moves, as a person would do it.
+        val area = window.bounds
+        fun at(x: Double, y: Double) = Point((area.x + area.width * x).toInt(), (area.y + area.height * y).toInt())
+        dragMouse(at(0.7, 0.45), at(0.35, 0.45))
+        until("the drag to go to the next file") { viewer.index == 1 }
+
+        until("the video to play") { (viewer.player?.property("time-pos")?.toDoubleOrNull() ?: 0.0) > 0.5 }
+        val player = viewer.player!!
+        val before = viewer.framesShown
+        delay(2_000)
+        val shown = viewer.framesShown - before
+        println("Smoke: $shown pictures shown in 2 seconds of a 15 per second video")
+        check(shown >= 20) { "The video is not smooth: $shown pictures" }
+        suspend fun expect(name: String, value: String) = until("$name to be $value") { player.property(name) == value }
+
+        check(player.property("aid") == "1") { "The sound track was not found" }
         expect("mute", "yes")
         press(KeyEvent.VK_M)
         expect("mute", "no")
         press(KeyEvent.VK_SPACE)
         expect("pause", "yes")
-        val corner = video.locationOnScreen
-        withContext(Dispatchers.IO) {
-            Robot().apply {
-                mouseMove(corner.x + video.width / 3, corner.y + video.height / 3)
-                mousePress(InputEvent.BUTTON1_DOWN_MASK)
-                mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
-            }
-        }
-        expect("pause", "no")
-        press(KeyEvent.VK_M)
-        expect("mute", "yes")
-        println("Smoke: video keys and click ok")
-        delay(1_000)
         if (screenshots) screenshot("video")
+        press(KeyEvent.VK_SPACE)
+        expect("pause", "no")
+        dragMouse(at(0.5, 0.45), at(0.5, 0.45))
+        until("a click to hide the controls") { !viewer.controlsVisible }
+        delay(500)
+        if (screenshots) screenshot("videoonly")
+        dragMouse(at(0.5, 0.45), at(0.5, 0.45))
+        until("a click to show the controls") { viewer.controlsVisible }
+        press(KeyEvent.VK_LEFT)
+        until("the left arrow to go back") { viewer.index == 0 }
+
+        browser.downloadFolder = Files.createTempDirectory("kurobaex-downloads").toFile()
+        val first = browser.download(items[0].image)
+        val second = browser.download(items[0].image)
+        check(first.name == "sample.png" && second.name == "sample (2).png") { "Wrong names: $first, $second" }
         press(KeyEvent.VK_ESCAPE)
-        withTimeout(5_000) { while (browser.viewer != null) delay(50) }
-        delay(1_000)
+        until("Esc to close the viewer") { browser.viewer == null }
+        println("Smoke: viewer keys, mouse and download ok")
+        delay(500)
 
         val profile = Files.createTempDirectory("kurobaex-check").toFile()
         val count = withTimeout(60_000) {
@@ -139,6 +163,25 @@ suspend fun runSmokeTest(
         println("Smoke: browser window ok")
     } finally {
         server.stop(0)
+    }
+}
+
+private suspend fun until(what: String, done: () -> Boolean) = try {
+    withTimeout(20_000) { while (!done()) delay(50) }
+} catch (late: TimeoutCancellationException) {
+    error("Waited too long for $what")
+}
+
+/** Presses, moves and releases the left button. With the same start and end it is a click. */
+private suspend fun dragMouse(from: Point, to: Point) = withContext(Dispatchers.IO) {
+    Robot().apply {
+        autoDelay = 20
+        mouseMove(from.x, from.y)
+        mousePress(InputEvent.BUTTON1_DOWN_MASK)
+        if (from != to) for (step in 1..10) {
+            mouseMove(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10)
+        }
+        mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
     }
 }
 

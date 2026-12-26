@@ -11,6 +11,8 @@ data class PostImage(
     val imageUrl: String,
     val spoiler: Boolean,
     val size: Long,
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 data class Post(
@@ -24,4 +26,5 @@ data class Post(
     val sticky: Boolean,
     val closed: Boolean,
     val image: PostImage?,
+    val lastModified: Long = 0,
 )

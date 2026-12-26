@@ -36,6 +36,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Board
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostLink
@@ -51,12 +52,12 @@ private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZon
 
 /** A thread in the catalog's list view. */
 @Composable
-fun CatalogRow(theme: KurobaTheme, browser: Browser, post: Post, all: List<Post>, onClick: () -> Unit) {
+fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, all: List<Post>, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PostThumbnail(browser, post, all, Modifier.size(100.dp))
+        PostThumbnail(browser, board, null, post, all, Modifier.size(100.dp))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
             Details(theme, post, inCatalog = true)
@@ -67,9 +68,17 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, post: Post, all: List<Post>
 
 /** A thread in the catalog's grid and staggered views. */
 @Composable
-fun CatalogCard(theme: KurobaTheme, browser: Browser, post: Post, all: List<Post>, modifier: Modifier, onClick: () -> Unit) {
+fun CatalogCard(
+    theme: KurobaTheme,
+    browser: Browser,
+    board: Board,
+    post: Post,
+    all: List<Post>,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
     Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp)) {
-        PostThumbnail(browser, post, all, Modifier.fillMaxWidth().height(130.dp))
+        PostThumbnail(browser, board, null, post, all, Modifier.fillMaxWidth().height(130.dp))
         Text(
             "R: ${post.replies}  I: ${post.imageCount}" + flags(post),
             Modifier.padding(top = 4.dp), color = Color(theme.textHint), fontSize = 12.sp,
@@ -87,7 +96,7 @@ fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post)
         Modifier.fillMaxWidth().background(background).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PostThumbnail(browser, post, tab.posts.items, Modifier.size(100.dp))
+        PostThumbnail(browser, tab.board, tab, post, tab.posts.items, Modifier.size(100.dp))
         Column(Modifier.weight(1f)) {
             SelectionContainer {
                 Column {
@@ -183,7 +192,14 @@ private fun commentText(
 }
 
 @Composable
-private fun PostThumbnail(browser: Browser, post: Post, all: List<Post>, modifier: Modifier) {
+private fun PostThumbnail(
+    browser: Browser,
+    board: Board,
+    tab: ThreadTab?,
+    post: Post,
+    all: List<Post>,
+    modifier: Modifier,
+) {
     val image = post.image ?: return
     val bitmap by produceState<ImageBitmap?>(null, image.thumbnailUrl) {
         value = null
@@ -191,9 +207,9 @@ private fun PostThumbnail(browser: Browser, post: Post, all: List<Post>, modifie
     }
     Box(
         modifier.clickable {
-            val images = all.mapNotNull { it.image }
+            val files = all.mapNotNull { other -> other.image?.let { MediaItem(it, board, other.number) } }
             // Compared by identity, because two posts can hold the same file.
-            browser.showMedia(images, images.indexOfFirst { it === image }.coerceAtLeast(0))
+            browser.showMedia(files, files.indexOfFirst { it.image === image }.coerceAtLeast(0), tab)
         },
     ) {
         bitmap?.let { Image(it, contentDescription = "Thumbnail", modifier = Modifier.fillMaxSize()) }

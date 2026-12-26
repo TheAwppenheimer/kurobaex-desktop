@@ -1,5 +1,6 @@
 package kurobaex.app
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -15,6 +16,8 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.MenuBar
@@ -32,7 +35,6 @@ import java.io.File
 import java.util.logging.FileHandler
 import java.util.logging.Logger
 import java.util.logging.SimpleFormatter
-import javax.swing.JPopupMenu
 import kotlin.system.exitProcess
 
 private fun dataDirectory(): File {
@@ -57,6 +59,9 @@ private fun setUpLogging(directory: File): Logger {
     return logger
 }
 
+/** The zoom levels, in percent. */
+private val ZOOMS = 50..200
+
 /** 1200 x 800, or smaller when the screen without the taskbar has less room. */
 private fun startSize(): DpSize {
     val room = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
@@ -66,38 +71,49 @@ private fun startSize(): DpSize {
 fun main(args: Array<String>) {
     // Used by the build service to check that the program starts and can open its database.
     val smokeTest = "--smoke-test" in args
-    // Otherwise menus would open behind a playing video.
-    JPopupMenu.setDefaultLightWeightPopupEnabled(false)
     val directory = dataDirectory()
     val log = setUpLogging(directory)
-    val dao = AppDatabase.open(File(directory, "kurobaex.db")).settings()
-    val savedTheme = runBlocking { dao.get("theme") }
-    val savedProxy = ProxyConfig.deserialize(runBlocking { dao.get("proxy") })
-    val savedView = runBlocking { dao.get("catalog-view") }
-    // The build check starts clean, without the tabs of an earlier run.
-    val savedTabs = if (smokeTest) null else runBlocking { dao.get("tabs") }
+    val database = AppDatabase.open(File(directory, "kurobaex.db"))
+    val dao = database.settings()
+    // The build check starts clean, without what an earlier run saved.
+    val saved = if (smokeTest) emptyMap() else runBlocking { dao.all().associate { it.key to it.value } }
+    val savedHistory = if (smokeTest) emptyList() else runBlocking { database.history().all() }
+    val savedTheme = saved["theme"]
+    val savedProxy = ProxyConfig.deserialize(saved["proxy"])
+    val savedView = saved["catalog-view"]
     log.info("Started")
 
     application {
         var theme by remember { mutableStateOf(Themes.byName(savedTheme)) }
         var proxy by remember { mutableStateOf(savedProxy) }
-        var section by remember { mutableStateOf(Section.BOARDS) }
-        var drawerOpen by remember { mutableStateOf(true) }
+        var section by remember { mutableStateOf(Section.BROWSE) }
+        var drawerOpen by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
         var catalogView by remember {
             mutableStateOf(CatalogView.entries.firstOrNull { it.name == savedView } ?: CatalogView.LIST)
         }
 
+        fun save(key: String, value: String) {
+            scope.launch { dao.put(SettingEntity(key, value)) }
+        }
+
+        val windowState = rememberWindowState(size = startSize(), position = WindowPosition(Alignment.Center))
         val browser = remember {
-            Browser(
-                scope, directory,
-                onTabsChanged = { text -> scope.launch { dao.put(SettingEntity("tabs", text)) } },
-                proxy = { proxy },
-            ).also {
+            val options = Options(saved, ::save)
+            val history = History(database.history(), scope, options, savedHistory)
+            Browser(scope, directory, options, history, ::save) { proxy }.also {
                 it.loadBoards()
-                it.restoreTabs(savedTabs)
+                if (options.restoreCatalog.on) it.restoreBoards()
+                if (options.restoreThread.on) it.restoreTabs()
             }
+        }
+
+        var zoom by remember { mutableStateOf(saved["zoom"]?.toIntOrNull()?.coerceIn(ZOOMS) ?: 100) }
+
+        fun changeZoom(value: Int) {
+            zoom = value.coerceIn(ZOOMS)
+            save("zoom", zoom.toString())
         }
 
         fun toggleTheme() {
@@ -108,18 +124,23 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = ::exitApplication,
             title = "KurobaEx Desktop",
-            state = rememberWindowState(size = startSize(), position = WindowPosition(Alignment.Center)),
+            state = windowState,
             onPreviewKeyEvent = { event ->
                 val popups = browser.activeTab?.popups
+                val escape = event.key == Key.Escape
                 when {
                     event.type != KeyEventType.KeyDown -> false
-                    browser.viewer?.onKey(event) { browser.viewer = null } == true -> true
-                    event.key == Key.Tab && event.isCtrlPressed -> {
-                        browser.switchTab(if (event.isShiftPressed) -1 else 1)
+                    escape && !popups.isNullOrEmpty() -> {
+                        popups.removeAt(popups.lastIndex)
                         true
                     }
-                    event.key == Key.Escape && !popups.isNullOrEmpty() -> {
-                        popups.removeAt(popups.lastIndex)
+                    browser.viewer?.onKey(event) { browser.viewer = null } == true -> true
+                    escape && drawerOpen -> {
+                        drawerOpen = false
+                        true
+                    }
+                    event.key == Key.Tab && event.isCtrlPressed -> {
+                        browser.switchTab(if (event.isShiftPressed) -1 else 1)
                         true
                     }
                     else -> false
@@ -133,7 +154,10 @@ fun main(args: Array<String>) {
                 }
                 Menu("View", mnemonic = 'V') {
                     Item("Refresh", shortcut = KeyShortcut(Key.F5)) { browser.refresh() }
-                    Item("Show or hide the side panel", shortcut = KeyShortcut(Key.B, ctrl = true)) {
+                    Item("Larger", shortcut = KeyShortcut(Key.Equals, ctrl = true)) { changeZoom(zoom + 10) }
+                    Item("Smaller", shortcut = KeyShortcut(Key.Minus, ctrl = true)) { changeZoom(zoom - 10) }
+                    Item("Normal size", shortcut = KeyShortcut(Key.Zero, ctrl = true)) { changeZoom(100) }
+                    Item("History and menu", shortcut = KeyShortcut(Key.B, ctrl = true)) {
                         drawerOpen = !drawerOpen
                     }
                     Item("Switch light or dark theme", shortcut = KeyShortcut(Key.T, ctrl = true)) { toggleTheme() }
@@ -147,30 +171,36 @@ fun main(args: Array<String>) {
                 }
             }
 
-            MainScreen(
-                catalogView = catalogView,
-                onCatalogView = { chosen ->
-                    catalogView = chosen
-                    scope.launch { dao.put(SettingEntity("catalog-view", chosen.name)) }
-                },
-                theme = theme,
-                section = section,
-                drawerOpen = drawerOpen,
-                proxy = proxy,
-                browser = browser,
-                onSection = { section = it },
-                onToggleTheme = ::toggleTheme,
-                onProxy = { newProxy ->
-                    proxy = newProxy
-                    scope.launch {
-                        if (newProxy == null) dao.remove("proxy")
-                        else dao.put(SettingEntity("proxy", newProxy.serialize()))
-                    }
-                },
-            )
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density * zoom / 100f, density.fontScale),
+            ) {
+                MainScreen(
+                    catalogView = catalogView,
+                    onCatalogView = { chosen ->
+                        catalogView = chosen
+                        scope.launch { dao.put(SettingEntity("catalog-view", chosen.name)) }
+                    },
+                    theme = theme,
+                    section = section,
+                    drawerOpen = drawerOpen,
+                    proxy = proxy,
+                    browser = browser,
+                    onSection = { section = it },
+                    onDrawer = { drawerOpen = it },
+                    onToggleTheme = ::toggleTheme,
+                    onProxy = { newProxy ->
+                        proxy = newProxy
+                        scope.launch {
+                            if (newProxy == null) dao.remove("proxy")
+                            else dao.put(SettingEntity("proxy", newProxy.serialize()))
+                        }
+                    },
+                )
 
-            browser.viewer?.let { viewer ->
-                key(viewer) { KurobaMaterial(theme) { MediaViewer(theme, browser, viewer) { browser.viewer = null } } }
+                browser.viewer?.let { viewer ->
+                    key(viewer) { KurobaMaterial(theme) { MediaViewer(theme, browser, viewer, windowState.isMinimized) { browser.viewer = null } } }
+                }
             }
 
             if (smokeTest) {
@@ -178,7 +208,10 @@ fun main(args: Array<String>) {
                     delay(3_000)
                     try {
                         val samples = File(args.first { it.startsWith("--samples=") }.substringAfter('='))
-                        runSmokeTest(dao, browser, samples, { catalogView = it }, screenshots = "--screenshots" in args)
+                        runSmokeTest(
+                            dao, browser, samples, { catalogView = it }, { drawerOpen = it }, window,
+                            screenshots = "--screenshots" in args,
+                        )
                         println("Smoke test passed")
                         exitProcess(0)
                     } catch (error: Throwable) {

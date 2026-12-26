@@ -81,4 +81,27 @@ class Chan4Test {
         val posts = listOf(post(1, null), post(2, quote + quote), post(3, quote))
         assertEquals(mapOf(1L to listOf(2L, 3L)), repliesByPost(posts))
     }
+
+    @Test
+    fun understandsIdentifiers() {
+        assertEquals(BoardLink("g"), parseIdentifier(" /g/ ", null))
+        assertEquals(BoardLink("wsg"), parseIdentifier("wsg", null))
+        assertEquals(ThreadLink("g", 123, null), parseIdentifier(">>123", "g"))
+        assertEquals(ThreadLink("v", 123, null), parseIdentifier("/v/123", "g"))
+        assertEquals(ThreadLink("v", 5, 6), parseIdentifier("https://boards.4chan.org/v/thread/5#p6", null))
+        assertNull(parseIdentifier("123", null))
+        assertNull(parseIdentifier("not a board", "g"))
+    }
+
+    @Test
+    fun sortsWithPinnedThreadsFirst() {
+        fun thread(number: Long, replies: Int, time: Long, pinned: Boolean = false) =
+            Post(number, null, null, null, time, replies, 0, pinned, false, null)
+        val threads = listOf(thread(1, 5, 10), thread(2, 9, 90), thread(3, 0, 1, pinned = true))
+        fun order(by: CatalogOrder) = sortCatalog(threads, by, 100).map { it.number }
+        assertEquals(listOf(3L, 1L, 2L), order(CatalogOrder.BUMP))
+        assertEquals(listOf(3L, 2L, 1L), order(CatalogOrder.REPLY))
+        assertEquals(listOf(3L, 1L, 2L), order(CatalogOrder.OLDEST))
+        assertEquals(listOf(3L, 2L, 1L), order(CatalogOrder.ACTIVITY))
+    }
 }

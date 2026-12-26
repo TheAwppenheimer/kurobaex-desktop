@@ -1,0 +1,30 @@
+package kurobaex.app
+
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class DatabaseTest {
+    /** Settings made with versions 0.2 to 0.4 must survive the update. */
+    @Test
+    fun oldDatabaseIsUpdatedWithoutLosingSettings() {
+        val file = File.createTempFile("kurobaex", ".db").apply { delete() }
+        val old = BundledSQLiteDriver().open(file.absolutePath)
+        old.execSQL("CREATE TABLE `setting` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))")
+        old.execSQL("INSERT INTO setting VALUES ('theme', 'Shironeko')")
+        old.execSQL("PRAGMA user_version = 1")
+        old.close()
+
+        val database = AppDatabase.open(file)
+        runBlocking {
+            assertEquals("Shironeko", database.settings().get("theme"))
+            val entry = HistoryEntity("g", 5, "Title", null, pinned = false, position = 1)
+            database.history().put(listOf(entry))
+            assertEquals(listOf(entry), database.history().all())
+        }
+        database.close()
+    }
+}

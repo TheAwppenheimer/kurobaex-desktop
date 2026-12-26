@@ -1,19 +1,24 @@
 package kurobaex.app
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.DropdownMenu
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Text
@@ -25,17 +30,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -44,28 +53,62 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Board
 import kurobaex.sites.PostImage
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
+import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Rect
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import javax.swing.SwingUtilities
+import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
+import org.jetbrains.skia.Image as SkiaImage
+
+val videoTypes = setOf("webm", "mp4", "gif")
+val imageTypes = setOf("jpg", "jpeg", "png", "webp")
+
+/** The see-through black KurobaEx puts behind its buttons and controls. */
+private val SHADE = Color(0x80000000)
+
+/** The thread stays visible behind the viewer, dimmed. */
+private val BACKDROP = Color(0xD9000000)
+
+/** One file, with the post it belongs to when that is known. */
+class MediaItem(val image: PostImage, val board: Board?, val post: Long?)
 
 /** What the viewer is showing: a list of files and a place in it. */
-class ViewerState(val items: List<PostImage>, start: Int, private val sound: SoundState) {
+class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, private val sound: SoundState) {
     var index by mutableStateOf(start)
+    var player by mutableStateOf<MpvPlayer?>(null)
 
-    /** The video on screen, if there is one. */
-    var video by mutableStateOf<MpvCanvas?>(null)
+    /** A click on the picture hides and shows everything around it. */
+    var controlsVisible by mutableStateOf(true)
 
-    /** The image on screen, so the build check can ask for its size. */
+    /** Raised by the reload button, to load the file from the site again. */
+    var reloads by mutableStateOf(0)
+    val downloaded = mutableSetOf<Int>()
+
+    /** Where each video was left, unless videos always start from the beginning. */
+    val positions = HashMap<Int, String>()
+
+    /** For the build check: what really reached the screen. */
     var shownImage: ImageBitmap? = null
+    @Volatile var framesShown = 0
 
     val muted get() = sound.muted
     val volume get() = sound.volume
@@ -75,27 +118,33 @@ class ViewerState(val items: List<PostImage>, start: Int, private val sound: Sou
     }
 
     fun togglePause() {
-        video?.command("cycle", "pause")
+        player?.command("cycle", "pause")
+    }
+
+    fun restart() {
+        player?.command("seek", "0", "absolute")
+        player?.set("pause", "no")
+    }
+
+    fun skip(seconds: Int) {
+        player?.command("seek", seconds.toString())
     }
 
     fun toggleMute() {
         sound.muted = !sound.muted
-        video?.set("mute", if (sound.muted) "yes" else "no")
+        player?.set("mute", if (sound.muted) "yes" else "no")
     }
 
     fun changeVolume(value: Int) {
         sound.volume = value.coerceIn(0, 100)
-        video?.set("volume", sound.volume.toString())
+        player?.set("volume", sound.volume.toString())
     }
 
     /** Returns true when the key was used. */
     fun onKey(event: KeyEvent, close: () -> Unit): Boolean {
-        val forward = event.key == Key.DirectionRight
+        val direction = if (event.key == Key.DirectionRight) 1 else -1
         when (event.key) {
-            Key.DirectionLeft, Key.DirectionRight -> when {
-                event.isShiftPressed -> video?.command("seek", if (forward) "5" else "-5")
-                else -> move(if (forward) 1 else -1)
-            }
+            Key.DirectionLeft, Key.DirectionRight -> if (event.isShiftPressed) skip(5 * direction) else move(direction)
             Key.DirectionUp -> changeVolume(volume + 5)
             Key.DirectionDown -> changeVolume(volume - 5)
             Key.Spacebar -> togglePause()
@@ -107,59 +156,213 @@ class ViewerState(val items: List<PostImage>, start: Int, private val sound: Sou
     }
 }
 
-/** Kept while the app runs, so sound stays on for the next video. Videos start muted, as in KurobaEx. */
-class SoundState {
-    var muted by mutableStateOf(true)
+/** Kept while the app runs, so sound stays on for the next video. */
+class SoundState(options: Options) {
+    var muted by mutableStateOf(options.startMuted.on)
     var volume by mutableStateOf(100)
 }
 
-private val videoTypes = setOf("webm", "mp4", "gif")
-private val imageTypes = setOf("jpg", "jpeg", "png", "webp")
-
-/** Covers the whole app, like KurobaEx's viewer. */
+/** Opens over the app, laid out like KurobaEx on a tablet: title on top, buttons on the left, controls below. */
 @Composable
-fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, onClose: () -> Unit) {
+fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBackground: Boolean, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val drag = remember { Animatable(0f) }
+    var width by remember { mutableStateOf(1) }
     val item = state.items[state.index]
-    Column(
-        Modifier.fillMaxSize().background(Color.Black)
-            // Keeps clicks from reaching the screen underneath.
-            .clickable(remember { MutableInteractionSource() }, indication = null) {},
-    ) {
-        Row(
-            Modifier.fillMaxWidth().background(Color(theme.primary)).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(enabled = state.index > 0, onClick = { state.move(-1) }) { Text("Previous") }
-            TextButton(enabled = state.index < state.items.lastIndex, onClick = { state.move(1) }) { Text("Next") }
-            Text(
-                "${state.index + 1} of ${state.items.size}   ${item.fileName}.${item.extension}   ${item.size / 1024} KB",
-                Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = Color(theme.textPrimary),
-            )
-            TextButton(onClick = onClose) { Text("Close") }
+
+    // Files next to this one are fetched early, so moving to them is instant.
+    LaunchedEffect(state.index) {
+        delay(600)
+        val reach = if (browser.options.preloadTwo.on) 2 else 1
+        for (step in 1..reach) for (index in listOf(state.index + step, state.index - step)) {
+            val near = state.items.getOrNull(index)?.image ?: continue
+            if (near.extension.lowercase() !in videoTypes + imageTypes) continue
+            try {
+                browser.mediaFile(near.imageUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Shown as an error only if the person really opens it.
+            }
         }
+    }
+
+    fun endDrag() {
+        val moved = drag.value
+        val step = if (moved < 0) 1 else -1
+        scope.launch {
+            if (abs(moved) > width * 0.15f && state.index + step in state.items.indices) {
+                drag.animateTo(if (moved < 0) -width.toFloat() else width.toFloat())
+                state.move(step)
+                drag.snapTo(0f)
+            } else {
+                drag.animateTo(0f)
+            }
+        }
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(BACKDROP).onSizeChanged { width = it.width.coerceAtLeast(1) }
+            // Also keeps clicks from reaching the screen underneath.
+            .pointerInput(state) { detectTapGestures { state.controlsVisible = !state.controlsVisible } },
+    ) {
         // The position is part of the key: two posts can hold the same file.
-        key(state.index) { MediaContent(theme, browser, state, item) }
+        key(state.index, state.reloads) {
+            MediaContent(
+                theme, browser, state, item.image, inBackground,
+                Modifier.fillMaxSize().offset { IntOffset(drag.value.roundToInt(), 0) },
+                onDrag = { amount -> scope.launch { drag.snapTo(drag.value + amount) } },
+                onDragEnd = ::endDrag,
+            )
+        }
+        if (state.controlsVisible) {
+            TopBar(theme, browser, state, onClose)
+            ActionStrip(browser, state, Modifier.align(Alignment.CenterStart), onClose)
+        }
+        val tab = state.tab
+        if (tab != null && tab.popups.isNotEmpty()) QuotePopup(theme, browser, tab, onShowInThread = onClose)
     }
 }
 
 @Composable
-private fun MediaContent(theme: KurobaTheme, browser: Browser, state: ViewerState, item: PostImage) {
+private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerState, onClose: () -> Unit) {
+    val image = state.items[state.index].image
+    var menu by remember { mutableStateOf(false) }
+    val options = browser.options
+    Row(
+        Modifier.align(Alignment.TopCenter).fillMaxWidth().background(SHADE).padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconAction("back", "Close", Color.White, onClick = onClose)
+        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+            Text(
+                "${image.fileName}.${image.extension}", color = Color.White, fontSize = 17.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            val details = listOfNotNull(
+                "${state.index + 1}/${state.items.size}",
+                "${image.width}x${image.height}".takeIf { image.width > 0 },
+                "${image.size / 1024} kB".takeIf { image.size > 0 },
+            )
+            Text(details.joinToString(", "), color = Color.White, fontSize = 12.sp)
+        }
+        Box {
+            IconAction("more", "Viewer options", Color.White) { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                OptionItem("Allow image transparency", options.transparency)
+                OptionItem("Auto reveal image spoilers", options.revealSpoilers)
+                OptionItem("Enable automatic video looping", options.loop)
+                OptionItem("Start videos muted", options.startMuted)
+                OptionItem("Always reset videos to beginning", options.resetToStart)
+                OptionItem("Automatically swipe to the next media after downloading it", options.nextAfterDownload)
+                OptionItem("Pause players when the app is minimized", options.pauseInBackground)
+                OptionItem("Load two files ahead instead of one", options.preloadTwo)
+                MissingItem("Enable sound posts")
+                MissingItem("Media viewer gesture settings")
+                MissingItem("Reorder media viewer buttons")
+            }
+        }
+    }
+}
+
+/** The round buttons: go to post, replies, reload, download. */
+@Composable
+private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier, onClose: () -> Unit) {
+    val item = state.items[state.index]
+    val scope = rememberCoroutineScope()
+    val round = Modifier.background(SHADE, CircleShape)
+    var busy by remember(state.index) { mutableStateOf(false) }
+    var done by remember(state.index) { mutableStateOf(state.index in state.downloaded) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Row(modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            val board = item.board
+            val post = item.post
+            if (board != null && post != null) {
+                IconAction("goto", "Go to post", Color.White, round, 26.dp) {
+                    val tab = state.tab
+                    if (tab != null) tab.goTo = post else browser.openThread(board, post)
+                    onClose()
+                }
+            }
+            val replies = state.tab?.replies?.get(post).orEmpty()
+            if (replies.isNotEmpty()) {
+                Box {
+                    IconAction("replies", "Replies to this post", Color.White, round, 26.dp) {
+                        state.tab?.showPosts(replies)
+                    }
+                    Text(
+                        if (replies.size > 99) "99+" else "${replies.size}",
+                        Modifier.align(Alignment.TopEnd).background(SHADE, CircleShape).padding(horizontal = 5.dp),
+                        color = Color.White, fontSize = 11.sp,
+                    )
+                }
+            }
+            IconAction("reload", "Download the file again and show it", Color.White, round, 26.dp) {
+                browser.forgetMedia(item.image.imageUrl)
+                state.positions.remove(state.index)
+                state.reloads++
+            }
+            IconAction(if (done) "done" else "download", "Download", Color.White, round, 26.dp, enabled = !busy && !done) {
+                busy = true
+                val index = state.index
+                scope.launch {
+                    try {
+                        val saved = browser.download(item.image)
+                        state.downloaded.add(index)
+                        message = "Saved to ${saved.path}"
+                        if (state.index == index) {
+                            done = true
+                            if (browser.options.nextAfterDownload.on) state.move(1)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        message = "Could not save: ${error.message}"
+                    }
+                    busy = false
+                }
+            }
+        }
+        message?.let {
+            Text(it, Modifier.padding(start = 16.dp).background(SHADE).padding(10.dp).widthIn(max = 500.dp), color = Color.White)
+            LaunchedEffect(it) {
+                delay(4_000)
+                message = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaContent(
+    theme: KurobaTheme,
+    browser: Browser,
+    state: ViewerState,
+    image: PostImage,
+    inBackground: Boolean,
+    modifier: Modifier,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    val type = image.extension.lowercase()
     var file by remember { mutableStateOf<File?>(null) }
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val type = item.extension.lowercase()
+    var hidden by remember { mutableStateOf(image.spoiler && !browser.options.revealSpoilers.on) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(hidden) {
+        if (hidden) return@LaunchedEffect
         if (type !in videoTypes && type !in imageTypes) {
-            error = ".$type files cannot be shown yet."
+            error = ".$type files cannot be shown yet. You can still download this one."
             return@LaunchedEffect
         }
         try {
-            val loaded = browser.mediaFile(item.imageUrl)
+            val loaded = browser.mediaFile(image.imageUrl)
             if (type in imageTypes) {
                 bitmap = withContext(Dispatchers.IO) {
-                    org.jetbrains.skia.Image.makeFromEncoded(loaded.readBytes()).toComposeImageBitmap()
+                    SkiaImage.makeFromEncoded(loaded.readBytes()).toComposeImageBitmap()
                 }
                 state.shownImage = bitmap
             } else {
@@ -172,107 +375,213 @@ private fun MediaContent(theme: KurobaTheme, browser: Browser, state: ViewerStat
         }
     }
 
-    val image = bitmap
+    val swipe = Modifier.pointerInput(Unit) {
+        detectDragGestures(onDragEnd = onDragEnd, onDragCancel = onDragEnd) { change, amount ->
+            change.consume()
+            onDrag(amount.x)
+        }
+    }
+    val picture = bitmap
     val video = file
     when {
-        error != null -> Centred { Text(error!!, color = Color(theme.error)) }
-        image != null -> ZoomableImage(image)
-        video != null -> VideoPlayer(theme, state, video) { error = it }
-        else -> Centred { CircularProgressIndicator() }
+        error != null -> Centred(modifier.then(swipe)) { Text(error!!, color = Color(theme.error)) }
+        hidden -> Centred(modifier.then(swipe)) { TextButton(onClick = { hidden = false }) { Text("Spoiler. Click to show it.") } }
+        picture != null -> {
+            val paper = if (browser.options.transparency.on) null else Color(theme.back)
+            ZoomableImage(picture, paper, modifier, onDrag, onDragEnd)
+        }
+        video != null -> VideoPlayer(theme, browser.options, state, video, inBackground, modifier.then(swipe)) { error = it }
+        else -> Centred(modifier.then(swipe)) { CircularProgressIndicator() }
     }
 }
 
 @Composable
-private fun Centred(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+private fun Centred(modifier: Modifier, content: @Composable () -> Unit) {
+    Box(modifier, contentAlignment = Alignment.Center) { content() }
 }
 
 private class Playback(val position: Float, val length: Float, val paused: Boolean, val hasSound: Boolean)
 
 @Composable
-private fun VideoPlayer(theme: KurobaTheme, state: ViewerState, file: File, onError: (String) -> Unit) {
-    val canvas = remember(file) {
-        MpvCanvas(file, state.muted, state.volume, onError).apply {
-            addMouseListener(object : MouseAdapter() {
-                override fun mousePressed(event: MouseEvent) = state.togglePause()
-            })
-        }
-    }
+private fun VideoPlayer(
+    theme: KurobaTheme,
+    options: Options,
+    state: ViewerState,
+    file: File,
+    inBackground: Boolean,
+    modifier: Modifier,
+    onError: (String) -> Unit,
+) {
+    var frame by remember { mutableStateOf<SkiaImage?>(null) }
     var playback by remember { mutableStateOf<Playback?>(null) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    val index = remember { state.index }
 
-    DisposableEffect(canvas) {
-        state.video = canvas
-        onDispose { if (state.video === canvas) state.video = null }
+    val player = remember {
+        val waiting = AtomicReference<SkiaImage?>(null)
+        val settings = buildMap {
+            put("mute", if (state.muted) "yes" else "no")
+            put("volume", state.volume.toString())
+            put("loop-file", if (options.loop.on) "inf" else "no")
+            put("keep-open", "yes")
+            if (!options.resetToStart.on) state.positions[index]?.let { put("start", it) }
+        }
+        MpvPlayer(
+            file, settings,
+            onFrame = { picture ->
+                // Only the newest picture is shown; one the screen had no time for is dropped.
+                val skipped = waiting.getAndSet(picture)
+                if (skipped != null) {
+                    skipped.close()
+                } else {
+                    SwingUtilities.invokeLater {
+                        waiting.getAndSet(null)?.let { newest ->
+                            frame?.close()
+                            frame = newest
+                            state.framesShown++
+                        }
+                    }
+                }
+            },
+            onError = { problem -> SwingUtilities.invokeLater { onError(problem) } },
+        )
     }
-    LaunchedEffect(canvas) {
+
+    DisposableEffect(player) {
+        state.player = player
+        onDispose {
+            playback?.let { state.positions[index] = it.position.toString() }
+            if (state.player === player) state.player = null
+            player.close()
+        }
+    }
+    LaunchedEffect(options.loop.on) { player.set("loop-file", if (options.loop.on) "inf" else "no") }
+    LaunchedEffect(inBackground) {
+        if (inBackground && options.pauseInBackground.on) player.set("pause", "yes")
+    }
+    LaunchedEffect(player) {
         var checks = 0
         while (true) {
             playback = withContext(Dispatchers.IO) {
-                val length = canvas.property("duration")?.toFloatOrNull() ?: return@withContext null
+                val length = player.property("duration")?.toFloatOrNull() ?: return@withContext null
                 Playback(
-                    position = canvas.property("time-pos")?.toFloatOrNull() ?: 0f,
+                    position = player.property("time-pos")?.toFloatOrNull() ?: 0f,
                     length = length,
-                    paused = canvas.property("pause") == "yes",
-                    hasSound = canvas.property("aid").let { it != null && it != "no" },
+                    paused = player.property("pause") == "yes",
+                    hasSound = player.property("aid").let { it != null && it != "no" },
                 )
             }
-            if (++checks == 15 && playback == null && canvas.property("idle-active") == "yes") {
+            if (++checks == 15 && playback == null && player.property("idle-active") == "yes") {
                 onError("This video could not be played.")
             }
             delay(200)
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        SwingPanel(background = Color.Black, modifier = Modifier.fillMaxWidth().weight(1f), factory = { canvas })
-        // Below the picture, not over it: nothing can be drawn on top of the video surface.
-        val now = playback
-        val length = (now?.length ?: 0f).coerceAtLeast(0.01f)
-        val position = dragging ?: now?.position ?: 0f
-        val slider = SliderDefaults.colors(thumbColor = Color(theme.accent), activeTrackColor = Color(theme.accent))
-        Row(
-            Modifier.fillMaxWidth().background(Color(theme.primary)).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = state::togglePause, modifier = Modifier.width(80.dp)) {
-                Text(if (now?.paused == true) "Play" else "Pause")
+    Box(modifier.onSizeChanged { player.resize(it.width, it.height) }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val picture = frame ?: return@Canvas
+            val area = fit(picture.width, picture.height)
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawImageRect(
+                    picture,
+                    Rect.makeWH(picture.width.toFloat(), picture.height.toFloat()),
+                    Rect.makeXYWH(area.first.x, area.first.y, area.second.width, area.second.height),
+                    FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE), null, true,
+                )
             }
-            Text("${clock(position)} / ${clock(now?.length ?: 0f)}", color = Color(theme.textPrimary))
-            Slider(
-                position.coerceIn(0f, length), { dragging = it }, Modifier.weight(1f).padding(horizontal = 8.dp),
-                valueRange = 0f..length, colors = slider,
-                onValueChangeFinished = {
-                    dragging?.let { canvas.command("seek", it.toString(), "absolute") }
+        }
+        if (frame == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (state.controlsVisible) {
+            Controls(
+                theme, state, playback, dragging, Modifier.align(Alignment.BottomCenter),
+                onDrag = { dragging = it },
+                onDragEnd = {
+                    dragging?.let { player.command("seek", it.toString(), "absolute") }
                     dragging = null
                 },
             )
-            if (now?.hasSound == false) {
-                Text("No sound in this file", Modifier.padding(horizontal = 12.dp), color = Color(theme.textHint))
-            } else {
-                TextButton(onClick = state::toggleMute, modifier = Modifier.width(110.dp)) {
-                    Text(if (state.muted) "Sound: off" else "Sound: on")
-                }
-                Slider(
-                    state.volume.toFloat(), { state.changeVolume(it.roundToInt()) }, Modifier.width(120.dp),
-                    valueRange = 0f..100f, colors = slider,
-                )
-            }
         }
     }
 }
 
-private fun clock(seconds: Float): String = seconds.toInt().let { "%d:%02d".format(it / 60, it % 60) }
+/** The largest place a picture fits in, centred. */
+private fun DrawScope.fit(width: Int, height: Int): Pair<Offset, Size> {
+    val scale = min(size.width / width, size.height / height)
+    val fitted = Size(width * scale, height * scale)
+    return Offset((size.width - fitted.width) / 2, (size.height - fitted.height) / 2) to fitted
+}
 
-/** Wheel to zoom towards the pointer, drag to move, double-click to reset. */
+@Composable
+private fun Controls(
+    theme: KurobaTheme,
+    state: ViewerState,
+    now: Playback?,
+    dragging: Float?,
+    modifier: Modifier,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    val length = (now?.length ?: 0f).coerceAtLeast(0.01f)
+    val position = (dragging ?: now?.position ?: 0f).coerceIn(0f, length)
+    val colors = SliderDefaults.colors(
+        thumbColor = Color(theme.accent), activeTrackColor = Color(theme.accent), inactiveTrackColor = Color.Gray,
+    )
+    Column(
+        modifier.fillMaxWidth().background(SHADE).pointerInput(Unit) { detectTapGestures { } }.padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(clock(position), color = Color.White, fontSize = 14.sp)
+            Slider(
+                position, onDrag, Modifier.weight(1f).padding(horizontal = 8.dp),
+                valueRange = 0f..length, colors = colors, onValueChangeFinished = onDragEnd,
+            )
+            Text(clock(now?.length ?: 0f), color = Color.White, fontSize = 14.sp)
+        }
+        Row(
+            Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            val hasSound = now?.hasSound != false
+            IconAction(
+                if (state.muted || !hasSound) "muted" else "sound",
+                if (hasSound) "Sound on or off" else "This file has no sound", Color.White,
+                enabled = hasSound, onClick = state::toggleMute,
+            )
+            IconAction("restart", "Back to the start", Color.White, onClick = state::restart)
+            IconAction(
+                if (now?.paused == true) "play" else "pause", "Play or pause", Color.White, size = 32.dp,
+                onClick = state::togglePause,
+            )
+            IconAction("skip", "Skip 5 seconds", Color.White) { state.skip(5) }
+            Slider(
+                state.volume.toFloat(), { state.changeVolume(it.roundToInt()) }, Modifier.width(110.dp),
+                enabled = hasSound, valueRange = 0f..100f, colors = colors,
+            )
+        }
+    }
+}
+
+private fun clock(seconds: Float): String = seconds.toInt().let { "%02d:%02d".format(it / 60, it % 60) }
+
+/** Wheel to zoom towards the pointer. Dragging moves a zoomed image, and otherwise goes to the next file. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun ZoomableImage(image: ImageBitmap) {
+private fun ZoomableImage(
+    image: ImageBitmap,
+    paper: Color?,
+    modifier: Modifier,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
     var zoom by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    val swipe by rememberUpdatedState(onDrag)
+    val swipeEnd by rememberUpdatedState(onDragEnd)
 
-    Box(
-        Modifier.fillMaxSize().clipToBounds()
+    Canvas(
+        modifier.clipToBounds()
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 val change = event.changes.first()
                 val next = (zoom * if (change.scrollDelta.y < 0) 1.2f else 1 / 1.2f).coerceIn(1f, 20f)
@@ -281,26 +590,21 @@ private fun ZoomableImage(image: ImageBitmap) {
                 zoom = next
             }
             .pointerInput(Unit) {
-                detectDragGestures { change, amount ->
+                val end = { if (zoom == 1f) swipeEnd() }
+                detectDragGestures(onDragEnd = end, onDragCancel = end) { change, amount ->
                     change.consume()
-                    if (zoom > 1f) offset += amount
+                    if (zoom > 1f) offset += amount else swipe(amount.x)
                 }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
-                    zoom = 1f
-                    offset = Offset.Zero
-                })
             },
     ) {
-        Image(
-            image, contentDescription = "Full image", filterQuality = FilterQuality.Medium,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = zoom
-                scaleY = zoom
-                translationX = offset.x
-                translationY = offset.y
-            },
+        val (corner, fitted) = fit(image.width, image.height)
+        val middle = Offset(size.width / 2, size.height / 2)
+        val start = middle + (corner - middle) * zoom + offset
+        val end = Size(fitted.width * zoom, fitted.height * zoom)
+        if (paper != null) drawRect(paper, start, end)
+        drawImage(
+            image, dstOffset = IntOffset(start.x.roundToInt(), start.y.roundToInt()),
+            dstSize = IntSize(end.width.roundToInt(), end.height.roundToInt()), filterQuality = FilterQuality.Medium,
         )
     }
 }

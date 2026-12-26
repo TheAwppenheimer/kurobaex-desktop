@@ -4,6 +4,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 private const val MAX_BYTES = 500L * 1024 * 1024
 
@@ -11,8 +12,17 @@ private const val MAX_BYTES = 500L * 1024 * 1024
 class MediaCache(private val folder: File) {
     fun fileFor(url: String) = File(folder, url.substringAfter("://").replace(Regex("[^A-Za-z0-9._-]"), "_"))
 
-    /** Blocking: call on a background thread. */
-    fun get(client: OkHttpClient, url: String): File {
+    private val downloads = ConcurrentHashMap<String, Any>()
+
+    /** Blocking: call on a background thread. Two callers wanting the same file share one download. */
+    fun get(client: OkHttpClient, url: String): File =
+        synchronized(downloads.computeIfAbsent(url) { Any() }) { find(client, url) }
+
+    fun remove(url: String) {
+        fileFor(url).delete()
+    }
+
+    private fun find(client: OkHttpClient, url: String): File {
         val file = fileFor(url)
         if (file.exists()) {
             file.setLastModified(System.currentTimeMillis())

@@ -1,6 +1,8 @@
 package kurobaex.app
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +15,26 @@ import kurobaex.sites.repliesByPost
 
 data class SavedTab(val board: Board, val number: Long, val title: String)
 data class SavedTabs(val active: Int, val tabs: List<SavedTab>)
+
+data class SavedBoards(val active: Int, val boards: List<Board>)
+
+/** One open board. Each catalog layout keeps its own place in the list. */
+class BoardTab(val board: Board) {
+    var catalog by mutableStateOf(Loadable<Post>())
+    var job: Job? = null
+
+    /** The search text, or null when the search box is closed. */
+    var search by mutableStateOf<String?>(null)
+    val listState = LazyListState()
+    val gridState = LazyGridState()
+    val staggeredState = LazyStaggeredGridState()
+
+    suspend fun scrollTo(view: CatalogView, index: Int) = when (view) {
+        CatalogView.LIST -> listState.scrollToItem(index)
+        CatalogView.GRID -> gridState.scrollToItem(index)
+        CatalogView.STAGGER -> staggeredState.scrollToItem(index)
+    }
+}
 
 /** One open thread, with its own place in the list. */
 class ThreadTab(val board: Board, val number: Long, title: String) {

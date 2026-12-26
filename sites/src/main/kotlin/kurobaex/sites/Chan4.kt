@@ -13,6 +13,10 @@ object Chan4 {
 
     fun threadUrl(board: String, thread: Long) = "https://a.4cdn.org/$board/thread/$thread.json"
 
+    fun boardPage(board: String) = "https://boards.4chan.org/$board/"
+
+    fun threadPage(board: String, thread: Long) = "https://boards.4chan.org/$board/thread/$thread"
+
     fun readBoards(source: Reader): List<Board> {
         val boards = mutableListOf<Board>()
         JsonReader(source).use { reader ->
@@ -71,6 +75,7 @@ object Chan4 {
         var comment: String? = null
         var time = 0L
         var replies = 0
+        var lastModified = 0L
         var images = 0
         var sticky = false
         var closed = false
@@ -79,6 +84,8 @@ object Chan4 {
         var extension: String? = null
         var spoiler = false
         var size = 0L
+        var width = 0
+        var height = 0
         var deleted = false
 
         reader.readFields { key ->
@@ -88,6 +95,7 @@ object Chan4 {
                 "name" -> name = Parser.unescapeEntities(reader.nextString(), false)
                 "com" -> comment = reader.nextString()
                 "time" -> time = reader.nextLong()
+                "last_modified" -> lastModified = reader.nextLong()
                 "replies" -> replies = reader.nextInt()
                 "images" -> images = reader.nextInt()
                 "sticky" -> sticky = reader.nextInt() == 1
@@ -96,6 +104,8 @@ object Chan4 {
                 "filename" -> fileName = Parser.unescapeEntities(reader.nextString(), false)
                 "ext" -> extension = reader.nextString().replace(".", "")
                 "spoiler" -> spoiler = reader.nextInt() == 1
+                "w" -> width = reader.nextInt()
+                "h" -> height = reader.nextInt()
                 "fsize" -> size = reader.nextLong()
                 "filedeleted" -> deleted = reader.nextInt() == 1
                 else -> reader.skipValue()
@@ -111,11 +121,11 @@ object Chan4 {
                 spoiler -> "https://s.4cdn.org/image/spoiler.png"
                 else -> "https://i.4cdn.org/${board.code}/${id}s.jpg"
             }
-            PostImage(fileName ?: id, ext, thumbnail, "https://i.4cdn.org/${board.code}/$id.$ext", spoiler, size)
+            PostImage(fileName ?: id, ext, thumbnail, "https://i.4cdn.org/${board.code}/$id.$ext", spoiler, size, width, height)
         } else {
             null
         }
-        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image)
+        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified)
     }
 
     private inline fun JsonReader.readFields(field: (String) -> Unit) {

@@ -30,4 +30,12 @@ class CoreTest {
         assertNull(ProxyConfig.create(ProxyType.HTTP, "http://host", "80"))
         assertNull(ProxyConfig.deserialize("garbage"))
     }
+
+    @Test
+    fun fileNamesAreMadeSafe() {
+        assertEquals("cat.png", safeFileName("cat", "png"))
+        assertEquals(".._.._evil.exe", safeFileName("../../evil", "e/x.e"))
+        assertEquals("_CON.jpg", safeFileName("CON", "jpg"))
+        assertEquals("_.webm", safeFileName(" .. ", "webm"))
+    }
 }

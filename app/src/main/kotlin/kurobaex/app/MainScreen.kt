@@ -42,8 +42,8 @@ import kurobaex.core.KurobaTheme
 import kurobaex.core.ProxyConfig
 import kurobaex.core.ProxyType
 
-enum class Section(val title: String) {
-    BOARDS("Boards"), BOOKMARKS("Bookmarks"), HISTORY("History"), SETTINGS("Settings")
+enum class Section(val title: String, val icon: String) {
+    BROWSE("Browse", "browse"), BOOKMARKS("Bookmarks", "bookmarks"), SETTINGS("Settings", "settings")
 }
 
 @Composable
@@ -59,7 +59,9 @@ fun KurobaMaterial(theme: KurobaTheme, content: @Composable () -> Unit) {
         onBackground = Color(theme.textPrimary),
         onSurface = Color(theme.textPrimary),
     )
-    MaterialTheme(colors = colors, content = content)
+    // KurobaEx's text size on a tablet.
+    val text = MaterialTheme.typography.run { copy(body1 = body1.copy(fontSize = 16.sp, letterSpacing = 0.sp)) }
+    MaterialTheme(colors = colors, typography = text, content = content)
 }
 
 @Composable
@@ -72,33 +74,20 @@ fun MainScreen(
     proxy: ProxyConfig?,
     browser: Browser,
     onSection: (Section) -> Unit,
+    onDrawer: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     onProxy: (ProxyConfig?) -> Unit,
 ) {
     KurobaMaterial(theme) {
         Surface(Modifier.fillMaxSize()) {
-            Row {
-                if (drawerOpen) SideDrawer(theme, section, onSection)
-                if (section == Section.SETTINGS) {
-                    SettingsPane(theme, proxy, browser, onToggleTheme, onProxy)
-                } else {
-                    SplitPanes(theme, section, browser, catalogView, onCatalogView)
+            Column {
+                BoardBar(theme, browser, section, onSection) { onDrawer(true) }
+                when (section) {
+                    Section.SETTINGS -> SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
+                    else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SideDrawer(theme: KurobaTheme, current: Section, onSection: (Section) -> Unit) {
-    Column(Modifier.width(200.dp).fillMaxHeight().background(Color(theme.backSecondary))) {
-        Text("KurobaEx", Modifier.fillMaxWidth().background(Color(theme.primary)).padding(16.dp), fontSize = 20.sp)
-        Section.entries.forEach { section ->
-            Text(
-                section.title,
-                Modifier.fillMaxWidth().clickable { onSection(section) }.padding(16.dp),
-                color = Color(if (section == current) theme.accent else theme.textPrimary),
-            )
+            if (drawerOpen) Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) }
         }
     }
 }
@@ -112,7 +101,7 @@ private fun SplitPanes(
     catalogView: CatalogView,
     onCatalogView: (CatalogView) -> Unit,
 ) {
-    var fraction by remember { mutableStateOf(0.4f) }
+    var fraction by remember { mutableStateOf(1f / 3f) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val total = maxWidth
@@ -120,7 +109,7 @@ private fun SplitPanes(
 
         Row(Modifier.fillMaxSize()) {
             val left = Modifier.width(total * fraction)
-            if (section == Section.BOARDS) CatalogPane(theme, browser, catalogView, onCatalogView, left)
+            if (section == Section.BROWSE) CatalogPane(theme, browser, catalogView, onCatalogView, left)
             else Placeholder(theme, "${section.title}: not built yet", left)
             Box(
                 Modifier.width(6.dp).fillMaxHeight().background(Color(theme.divider))
@@ -148,6 +137,7 @@ private fun SettingsPane(
     theme: KurobaTheme,
     proxy: ProxyConfig?,
     browser: Browser,
+    onBack: () -> Unit,
     onToggleTheme: () -> Unit,
     onProxy: (ProxyConfig?) -> Unit,
 ) {
@@ -159,6 +149,7 @@ private fun SettingsPane(
     val scope = rememberCoroutineScope()
 
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = onBack) { Text("Back to browsing") }
         Text("Appearance", color = Color(theme.accent))
         Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
 
