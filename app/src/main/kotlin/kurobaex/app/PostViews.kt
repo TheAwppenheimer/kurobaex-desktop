@@ -217,7 +217,9 @@ private fun PostThumbnail(
     }
     Box(
         modifier.clickable {
-            val files = all.mapNotNull { other -> other.image?.let { MediaItem(it, board, other.number) } }
+            val files = all.withIndex().mapNotNull { (place, other) ->
+                other.image?.let { MediaItem(it, board, other.number, place) }
+            }
             // Compared by identity, because two posts can hold the same file.
             browser.showMedia(files, files.indexOfFirst { it.image === image }.coerceAtLeast(0), tab)
         },

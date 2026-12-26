@@ -102,7 +102,13 @@ private val SWIPE_DISTANCE = 45.dp
 private val SWIPE_SPEED = 350.dp
 
 /** One file, with the post it belongs to when that is known. */
-class MediaItem(val image: PostImage, val board: Board?, val post: Long?)
+class MediaItem(
+    val image: PostImage,
+    val board: Board?,
+    val post: Long?,
+    /** The post's place in the thread or catalog behind the viewer. */
+    val place: Int? = null,
+)
 
 /** What the viewer is showing: a list of files and a place in it. */
 class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, private val sound: SoundState) {
@@ -183,7 +189,14 @@ class SoundState(options: Options) {
 
 /** Opens over the app, laid out like KurobaEx on a tablet: title on top, buttons on the left, controls below. */
 @Composable
-fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBackground: Boolean, onClose: () -> Unit) {
+fun MediaViewer(
+    theme: KurobaTheme,
+    browser: Browser,
+    state: ViewerState,
+    catalogView: CatalogView,
+    inBackground: Boolean,
+    onClose: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
     val speed = remember { VelocityTracker() }
@@ -191,6 +204,17 @@ fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBack
     var seeking by remember { mutableStateOf<Float?>(null) }
     val swipeDistance = with(LocalDensity.current) { SWIPE_DISTANCE.toPx() }
     val swipeSpeed = with(LocalDensity.current) { SWIPE_SPEED.toPx() }
+
+    // The thread or catalog behind follows along, so closing the viewer lands on the right post.
+    val opened = remember { state.index }
+    var followed by remember { mutableStateOf(false) }
+    LaunchedEffect(state.index) {
+        if (state.index != opened) followed = true
+        if (!followed) return@LaunchedEffect // Opening a file must not move the page.
+        val place = state.items[state.index].place ?: return@LaunchedEffect
+        val tab = state.tab
+        if (tab != null) tab.listState.scrollToItem(place) else browser.activeBoard?.scrollTo(catalogView, place)
+    }
 
     // The files beside this one are kept ready by their own pages. With this on, the next two are fetched too.
     LaunchedEffect(state.index, browser.options.preloadTwo.on) {

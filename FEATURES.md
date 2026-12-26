@@ -9,7 +9,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
-| Tablet layout: catalog and thread side by side, draggable divider, zoom | 2: follows the original's split mode; not yet tried by a person |
+| Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |
 | Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 2: no album, board archive or hidden threads |
 | Navigation history panel: grid or list, search, pin, select, delete, options | 2: bookmark options wait for bookmarks |
 | DNS-over-HTTPS, custom user agent | 3 |
@@ -23,7 +23,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Search (thread, catalog, global), composite catalogs, board archive, open by link | 3 |
 | Bookmarks, notifications, groups with automatic grouping | 3 |
 | Filters, filter watcher, hidden/removed/saved posts, last-page warnings | 3 |
-| Media viewer, mpv | 2: controls over the video, drag to the next file, go to post, replies, reload, download, preloading, options menu; no sound posts, gestures settings or button order; the phone notch, headset and "use mpv" options do not apply on Windows |
+| Media viewer, mpv | 2: controls over the video, drag to the next file with neighbours kept ready, the thread follows along, go to post, replies, reload, download, preloading, options menu; no sound posts, gestures settings or button order; the phone notch, headset and "use mpv" options do not apply on Windows |
 | Albums, sound posts (play and create) | 3 |
 | Browser window for security checks | 2: tested with a test page only, not a real Cloudflare check |
 | Download queue, retry, duplicates; thread downloader and export (HTML, JSON, media) | 3 |

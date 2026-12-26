@@ -106,7 +106,7 @@ fun MainScreen(
                         else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
                     }
                     browser.viewer?.let { viewer ->
-                        key(viewer) { MediaViewer(theme, browser, viewer, minimized) { browser.viewer = null } }
+                        key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
                     }
                     if (drawerOpen) {
                         Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }

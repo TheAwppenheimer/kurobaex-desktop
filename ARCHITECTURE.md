@@ -16,6 +16,8 @@ Choices: Kotlin, Compose Desktop, Room with bundled SQLite, OkHttp. Versions of 
 
 Video: files are downloaded through the app first, so the proxy always applies. libmpv then decodes and draws each picture into memory (its software render interface), no larger than the space on screen, and Compose shows it. That costs more processor time than letting mpv draw to the window, but lets controls float over the video.
 
+Window: `TitleBar.kt` removes only the bar Windows draws and keeps the window a normal one, so snapping and edge resizing still work. If that fails, the normal bar stays.
+
 Data: settings and navigation history are in one Room database, version 2. `DatabaseTest` checks the update from version 1.
 
 Browser checks: `browser-helper` is a small C# program using WebView2, the Edge engine in Windows. It runs only when needed and passes that site's cookies and browser name back over a private pipe. The app keeps them in memory only; WebView2 keeps its own profile in `browser-profile` inside the data folder.

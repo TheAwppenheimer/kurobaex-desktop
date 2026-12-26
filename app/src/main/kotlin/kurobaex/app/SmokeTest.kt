@@ -66,7 +66,7 @@ suspend fun runSmokeTest(
         val board = Board("test", "Build check", workSafe = true, customSpoilers = -1)
         val posts = File(samples, "thread.json").reader().use { Chan4.readThread(it, board) }.map { post ->
             post.copy(image = post.image?.copy(thumbnailUrl = "$root/sample.png", imageUrl = "$root/sample.png"))
-        }
+        }.let { few -> few + (0L..30L).map { few[1].copy(number = 200 + it, commentHtml = "Post to fill the thread") } }
         browser.showSamples(listOf(board, Board("other", "Second board", true, -1)), (0L..6L).map { posts[0].copy(number = 100 + it, subject = "Sample thread ${it + 1}") }, posts)
         for (view in CatalogView.entries) {
             showView(view)
@@ -112,8 +112,8 @@ suspend fun runSmokeTest(
         withTimeout(5_000) { while (dao.get("tabs")?.contains("Sample thread 6") != true) delay(50) }
         println("Smoke: catalog, tabs and popup ok")
 
-        val items = listOf("png", "webm").map {
-            MediaItem(PostImage("sample", it, "", "$root/sample.$it", false, 39_000, 640, 480), board, 100L)
+        val items = listOf("png" to 0, "webm" to 15).map { (type, place) ->
+            MediaItem(PostImage("sample", type, "", "$root/sample.$type", false, 39_000, 640, 480), board, 100L, place)
         }
         browser.showMedia(items, 0, browser.activeTab)
         val viewer = browser.viewer!!
@@ -135,6 +135,7 @@ suspend fun runSmokeTest(
         val shownBefore = viewer.framesShown
         until("the video to start") { viewer.framesShown >= shownBefore + 2 }
         println("Smoke: next video running ${(System.nanoTime() - switched) / 1_000_000} ms after the swipe")
+        until("the thread to follow the viewer") { browser.activeTab!!.listState.firstVisibleItemIndex == 15 }
         until("the video to play") { (viewer.player?.property("time-pos")?.toDoubleOrNull() ?: 0.0) > 0.5 }
         val player = viewer.player!!
         val before = viewer.framesShown
