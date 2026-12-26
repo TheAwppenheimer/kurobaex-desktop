@@ -104,4 +104,13 @@ class Chan4Test {
         assertEquals(listOf(3L, 1L, 2L), order(CatalogOrder.OLDEST))
         assertEquals(listOf(3L, 2L, 1L), order(CatalogOrder.ACTIVITY))
     }
+
+    @Test
+    fun removedPostsStayMarkedAsDeleted() {
+        fun post(number: Long) = Post(number, null, null, null, 0, 0, 0, false, false, null)
+        val merged = mergePosts(listOf(post(1), post(2), post(3)), listOf(post(1), post(3), post(4)))
+        assertEquals(listOf(1L, 2L, 3L, 4L), merged.map { it.number })
+        assertEquals(listOf(2L), merged.filter { it.deleted }.map { it.number })
+        assertEquals(merged, mergePosts(merged, listOf(post(1), post(3), post(4))))
+    }
 }

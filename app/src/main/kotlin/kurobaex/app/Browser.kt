@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kurobaex.core.ProxyConfig
 import kurobaex.core.freeFile
+import kurobaex.core.refreshWait
 import kurobaex.core.safeFileName
 import kurobaex.sites.Board
 import kurobaex.sites.BoardLink
@@ -31,6 +32,7 @@ import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import kurobaex.sites.ThreadLink
 import kurobaex.sites.WebLink
+import kurobaex.sites.mergePosts
 import kurobaex.sites.parseIdentifier
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -38,6 +40,9 @@ import java.awt.Desktop
 import java.io.File
 import java.io.IOException
 import java.io.Reader
+
+/** The site says the page does not exist. */
+class PageGone(message: String) : IOException(message)
 
 /** A piece of the screen that loads something from the network. */
 class Loadable<T>(
@@ -55,6 +60,7 @@ class Browser(
     private val dataFolder: File,
     val options: Options,
     val history: History,
+    val places: Places,
     private val save: (String, String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
@@ -112,18 +118,24 @@ class Browser(
         client
     }
 
-    private suspend fun <T> api(url: String, read: (Reader) -> T): T {
+    private suspend fun <T> api(url: String, read: (Reader) -> T): T = checkNotNull(changed(url, null, {}, read))
+
+    /** Null when nothing changed on the site since the time given in [since]. */
+    private suspend fun <T> changed(url: String, since: String?, onTime: (String?) -> Unit, read: (Reader) -> T): T? {
         val http = client()
         apiTurn.withLock {
             delay(lastApiRequest + 1_000 - System.currentTimeMillis())
             lastApiRequest = System.currentTimeMillis()
         }
         return withContext(Dispatchers.IO) {
-            http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            val request = Request.Builder().url(url)
+            if (since != null) request.header("If-Modified-Since", since)
+            http.newCall(request.build()).execute().use { response ->
+                if (response.code == 304 && since != null) return@use null
                 if (response.needsBrowserCheck()) throw BrowserCheckNeeded(url)
-                if (response.code == 404) throw IOException("Not found. The thread may have been deleted.")
+                if (response.code == 404) throw PageGone("Not found. It may have been deleted.")
                 if (!response.isSuccessful) throw IOException("Server answered ${response.code}")
-                read(response.body.charStream())
+                read(response.body.charStream()).also { onTime(response.header("Last-Modified")) }
             }
         }
     }
@@ -149,7 +161,7 @@ class Browser(
 
     fun loadBoards() {
         boardsJob?.cancel()
-        boardsJob = load(boards.items, { boards = it }) { api(Chan4.BOARDS_URL, Chan4::readBoards) }
+        boardsJob = load(boards.items, { boards = it }) { api(Chan4.boardsUrl, Chan4::readBoards) }
     }
 
     /** Opens a board in its own tab, or switches to the tab that already has it. */
@@ -228,7 +240,7 @@ class Browser(
     /** Opens a thread in its own tab, or switches to the tab that already has it. */
     fun openThread(owner: Board, number: Long, post: Long? = null) {
         val tab = tabs.firstOrNull { it.board.code == owner.code && it.number == number }
-            ?: ThreadTab(owner, number, "No.$number").also { tabs.add(it) }
+            ?: ThreadTab(owner, number, "No.$number", places.find(owner.code, number)).also { tabs.add(it) }
         history.visited(owner.code, number, tab.title)
         tab.popups.clear()
         if (post != null) tab.goTo = post
@@ -251,6 +263,7 @@ class Browser(
         val position = tabs.indexOf(tab)
         if (position < 0) return
         tab.job?.cancel()
+        places.store(tab)
         tabs.removeAt(position)
         if (activeTab == tab) {
             activeTab = null
@@ -259,17 +272,50 @@ class Browser(
         saveTabs()
     }
 
+    /** Asked for by the person, so the waiting times start over. */
     fun reloadThread(tab: ThreadTab) {
+        tab.quietChecks = 0
+        checkThread(tab)
+    }
+
+    private fun checkThread(tab: ThreadTab) {
         tab.job?.cancel()
-        tab.job = load(tab.posts.items, tab::show) {
-            api(Chan4.threadUrl(tab.board.code, tab.number)) { Chan4.readThread(it, tab.board) }
-                .also { posts ->
-                    posts.firstOrNull()?.let {
-                        tab.title = threadTitle(it)
-                        history.describe(tab.board.code, tab.number, tab.title, it.image?.thumbnailUrl)
-                    }
+        val previous = tab.posts.items
+        tab.job = load(previous, tab::show) {
+            try {
+                val fresh = changed(
+                    Chan4.threadUrl(tab.board.code, tab.number), tab.lastChanged.takeIf { previous.isNotEmpty() },
+                    onTime = { tab.lastChanged = it },
+                ) { Chan4.readThread(it, tab.board) }
+                val posts = if (fresh == null) previous else mergePosts(previous, fresh)
+                posts.firstOrNull()?.let {
+                    tab.title = threadTitle(it)
+                    history.describe(tab.board.code, tab.number, tab.title, it.image?.thumbnailUrl)
                 }
+                tab.gone = false
+                val quiet = posts.lastOrNull()?.number == previous.lastOrNull()?.number
+                tab.quietChecks = if (quiet) tab.quietChecks + 1 else 0
+                posts
+            } catch (error: PageGone) {
+                tab.gone = true
+                throw error
+            } finally {
+                tab.nextRefresh =
+                    System.currentTimeMillis() + refreshWait(tab.quietChecks, tab.posts.items.size) * 1_000L
+            }
         }.also { job -> job.invokeOnCompletion { problem -> if (problem == null) scope.launch { saveTabs() } } }
+    }
+
+    /** Runs for as long as the app does. Only the thread being looked at is refreshed, as in KurobaEx. */
+    suspend fun keepFresh(lookingAtThread: () -> Boolean) {
+        while (true) {
+            delay(500)
+            val tab = activeTab ?: continue
+            places.store(tab)
+            if (!options.autoRefresh.on || !lookingAtThread() || !tab.canRefresh) continue
+            if (tab.posts.loading || tab.posts.checkUrl != null || tab.posts.items.isEmpty()) continue
+            if (System.currentTimeMillis() >= tab.nextRefresh) checkThread(tab)
+        }
     }
 
     private fun saveTabs() = save(
@@ -285,7 +331,7 @@ class Browser(
 
     fun restoreTabs() {
         val saved = runCatching { Gson().fromJson(options.saved["tabs"], SavedTabs::class.java) }.getOrNull() ?: return
-        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title) })
+        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title, places.find(it.board.code, it.number)) })
         tabs.getOrNull(saved.active)?.let(::activate)
     }
 
@@ -323,6 +369,7 @@ class Browser(
             val tab = ThreadTab(boards[0], thread.number, threadTitle(thread))
             tab.job = Job().apply { complete() }
             tab.show(Loadable(posts))
+            tab.nextRefresh = Long.MAX_VALUE
             tabs.add(tab)
             history.visited(boards[0].code, thread.number, tab.title)
             history.describe(boards[0].code, thread.number, tab.title, thread.image?.thumbnailUrl)

@@ -7,11 +7,14 @@ import org.jsoup.parser.Parser
 import java.io.Reader
 
 object Chan4 {
-    const val BOARDS_URL = "https://a.4cdn.org/boards.json"
+    /** Changed only by the build check, which must not depend on the real site. */
+    var api = "https://a.4cdn.org"
 
-    fun catalogUrl(board: String) = "https://a.4cdn.org/$board/catalog.json"
+    val boardsUrl get() = "$api/boards.json"
 
-    fun threadUrl(board: String, thread: Long) = "https://a.4cdn.org/$board/thread/$thread.json"
+    fun catalogUrl(board: String) = "$api/$board/catalog.json"
+
+    fun threadUrl(board: String, thread: Long) = "$api/$board/thread/$thread.json"
 
     fun boardPage(board: String) = "https://boards.4chan.org/$board/"
 
@@ -76,6 +79,8 @@ object Chan4 {
         var time = 0L
         var replies = 0
         var lastModified = 0L
+        var archived = false
+        var uniqueIps = -1
         var images = 0
         var sticky = false
         var closed = false
@@ -95,6 +100,8 @@ object Chan4 {
                 "name" -> name = Parser.unescapeEntities(reader.nextString(), false)
                 "com" -> comment = reader.nextString()
                 "time" -> time = reader.nextLong()
+                "archived" -> archived = reader.nextInt() == 1
+                "unique_ips" -> uniqueIps = reader.nextInt()
                 "last_modified" -> lastModified = reader.nextLong()
                 "replies" -> replies = reader.nextInt()
                 "images" -> images = reader.nextInt()
@@ -125,7 +132,7 @@ object Chan4 {
         } else {
             null
         }
-        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified)
+        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified, archived, uniqueIps)
     }
 
     private inline fun JsonReader.readFields(field: (String) -> Unit) {

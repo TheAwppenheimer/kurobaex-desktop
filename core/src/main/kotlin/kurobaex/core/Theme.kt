@@ -21,6 +21,7 @@ data class KurobaTheme(
     val postQuote: Long,
     val postLink: Long,
     val postHighlight: Long,
+    val postUnseen: Long,
 )
 
 /** Parses "#rrggbb" (fully opaque) or "#aarrggbb". */
@@ -41,6 +42,7 @@ object Themes {
         postSubject = parseColor("#d5a6bd"), postName = parseColor("#996878"),
         postGreentext = parseColor("#794e94"), postQuote = parseColor("#ab4d63"),
         postLink = parseColor("#ab4d7e"), postHighlight = parseColor("#60947383"),
+        postUnseen = parseColor("#bf3232"),
     )
     val Shironeko = KurobaTheme(
         name = "Shironeko", isLight = true,
@@ -52,6 +54,7 @@ object Themes {
         postSubject = parseColor("#d15665"), postName = parseColor("#5E2C51"),
         postGreentext = parseColor("#794e94"), postQuote = parseColor("#ab4d63"),
         postLink = parseColor("#ab4d7e"), postHighlight = parseColor("#60a3a6b5"),
+        postUnseen = parseColor("#bf3232"),
     )
 
     fun byName(name: String?): KurobaTheme = if (name == Shironeko.name) Shironeko else Kuroneko

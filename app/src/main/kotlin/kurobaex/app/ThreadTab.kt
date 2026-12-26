@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
@@ -37,7 +38,7 @@ class BoardTab(val board: Board) {
 }
 
 /** One open thread, with its own place in the list. */
-class ThreadTab(val board: Board, val number: Long, title: String) {
+class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceEntity? = null) {
     var title by mutableStateOf(title)
     var posts by mutableStateOf(Loadable<Post>())
         private set
@@ -53,9 +54,64 @@ class ThreadTab(val board: Board, val number: Long, title: String) {
     /** Quote popups, the newest last. Each holds the numbers of the posts it shows. */
     val popups = mutableStateListOf<List<Long>>()
 
+    /** Posts up to this number were read in an earlier visit. */
+    val seenBefore = place?.lastSeen ?: 0L
+
+    /** When each newer post came on screen, for the fading mark. */
+    val seenAt = mutableStateMapOf<Long, Long>()
+    var lastSeen = seenBefore
+        private set
+    var topPost = place?.topPost ?: 0L
+        private set
+
+    /** The place to go back to once, after the thread has loaded. */
+    var returnTo: Long? = place?.topPost
+
+    /** Posts that came in with a refresh and are not on screen yet: the first one, and how many. */
+    var arrived by mutableStateOf<Pair<Long, Int>?>(null)
+
+    /** Set when the site says the thread no longer exists. */
+    var gone by mutableStateOf(false)
+    var nextRefresh by mutableStateOf(0L)
+    var quietChecks = 0
+
+    /** The site's own "last changed" time, sent along to save it work. */
+    var lastChanged: String? = null
+
+    /** The text searched for in this thread, or null when the search box is closed. */
+    var search by mutableStateOf<String?>(null)
+    var found by mutableStateOf<List<Int>>(emptyList())
+    var foundPlace by mutableStateOf(0)
+
+    val canRefresh: Boolean
+        get() = !gone && posts.items.firstOrNull().let { it == null || !(it.closed || it.archived || it.deleted) }
+
     fun show(loaded: Loadable<Post>) {
-        if (loaded.items !== posts.items) replies = repliesByPost(loaded.items)
+        if (loaded.items !== posts.items) {
+            val before = posts.items.lastOrNull()?.number
+            if (before != null) {
+                val fresh = loaded.items.filter { it.number > before }
+                if (fresh.isNotEmpty()) arrived = (arrived?.first ?: fresh.first().number) to (arrived?.second ?: 0) + fresh.size
+            }
+            replies = repliesByPost(loaded.items)
+        }
         posts = loaded
+    }
+
+    /** Called with the places of the posts that are on screen now. */
+    fun onScreen(visible: List<Int>) {
+        val now = System.currentTimeMillis()
+        val shown = visible.mapNotNull { posts.items.getOrNull(it) }
+        shown.firstOrNull()?.let { topPost = it.number }
+        for (post in shown) {
+            if (post.number > seenBefore && post.number !in seenAt) seenAt[post.number] = now
+            if (post.number > lastSeen) lastSeen = post.number
+        }
+        arrived?.let { (first, _) -> if (lastSeen >= first) arrived = null }
+    }
+
+    fun moveFound(step: Int) {
+        if (found.isNotEmpty()) foundPlace = (foundPlace + step).mod(found.size)
     }
 
     fun showPosts(numbers: List<Long>) {

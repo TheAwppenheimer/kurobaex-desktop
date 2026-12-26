@@ -38,4 +38,12 @@ class CoreTest {
         assertEquals("_CON.jpg", safeFileName("CON", "jpg"))
         assertEquals("_.webm", safeFileName(" .. ", "webm"))
     }
+
+    @Test
+    fun quietAndLargeThreadsAreCheckedLessOften() {
+        assertEquals(20, refreshWait(0, 100))
+        assertEquals(300, refreshWait(50, 100))
+        assertEquals(40, refreshWait(0, 5000))
+        assertEquals(600, refreshWait(50, 9000))
+    }
 }

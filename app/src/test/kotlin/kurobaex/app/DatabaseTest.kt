@@ -24,6 +24,9 @@ class DatabaseTest {
             val entry = HistoryEntity("g", 5, "Title", null, pinned = false, position = 1)
             database.history().put(listOf(entry))
             assertEquals(listOf(entry), database.history().all())
+            val place = PlaceEntity("g", 5, lastSeen = 9, topPost = 7, updated = 1)
+            database.places().put(place)
+            assertEquals(listOf(place), database.places().all())
         }
         database.close()
     }

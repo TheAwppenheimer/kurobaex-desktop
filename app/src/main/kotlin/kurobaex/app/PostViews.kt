@@ -1,26 +1,34 @@
 package kurobaex.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.AnnotatedString
@@ -54,7 +62,7 @@ private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZon
 @Composable
 fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, all: List<Post>, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp).seenThread(browser, board, post),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         PostThumbnail(browser, board, null, post, all, thumbnailSize(browser, post))
@@ -77,7 +85,7 @@ fun CatalogCard(
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
-    Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp)) {
+    Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp).seenThread(browser, board, post)) {
         PostThumbnail(browser, board, null, post, all, Modifier.fillMaxWidth().height((130 * browser.options.thumbnails.value / 100).dp))
         Text(
             "R: ${post.replies}  I: ${post.imageCount}" + flags(post),
@@ -88,50 +96,90 @@ fun CatalogCard(
     }
 }
 
+/** How long the mark beside a new post takes to fade once the post is on screen. */
+private const val FADE_MS = 3_000
+
 /** A post in a thread or a quote popup, with clickable quotes and links. */
 @Composable
-fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post) {
-    val background = if (tab.highlighted == post.number) Color(theme.postHighlight) else Color.Transparent
+fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean = false) {
+    val marked = tab.highlighted == post.number || isFound
     Row(
-        Modifier.fillMaxWidth().background(background).padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+            .background(if (marked) Color(theme.postHighlight) else Color.Transparent),
     ) {
-        PostThumbnail(browser, tab.board, tab, post, tab.posts.items, thumbnailSize(browser, post))
-        Column(Modifier.weight(1f)) {
-            SelectionContainer {
-                Column {
-                    Subject(theme, post)
-                    Details(theme, post, inCatalog = false)
-                    var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
-                    val text = remember(post, theme, revealed) {
-                        val spans = commentSpans(post.commentHtml)
-                        commentText(
-                            theme, spans, tab.number, revealed,
-                            onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
-                            onLink = { browser.follow(tab, it) },
-                        )
+        NewMark(theme, browser, tab, post)
+        Row(
+            Modifier.weight(1f).padding(10.dp).alpha(if (post.deleted) 0.55f else 1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PostThumbnail(browser, tab.board, tab, post, tab.posts.items, thumbnailSize(browser, post))
+            Column(Modifier.weight(1f)) {
+                SelectionContainer {
+                    Column {
+                        Subject(theme, post, tab.search)
+                        Details(theme, post, inCatalog = false)
+                        var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
+                        val text = remember(post, theme, revealed, tab.search) {
+                            val spans = commentSpans(post.commentHtml)
+                            commentText(
+                                theme, spans, tab.number, revealed,
+                                onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
+                                onLink = { browser.follow(tab, it) },
+                            ).withFound(theme, tab.search)
+                        }
+                        if (text.isNotEmpty()) Text(text)
                     }
-                    if (text.isNotEmpty()) Text(text)
                 }
-            }
-            val replies = tab.replies[post.number].orEmpty()
-            if (replies.isNotEmpty()) {
-                Text(
-                    if (replies.size == 1) "1 reply" else "${replies.size} replies",
-                    Modifier.clickable { tab.showPosts(replies) }.padding(top = 6.dp, bottom = 2.dp),
-                    color = Color(theme.textSecondary), fontSize = 13.sp,
-                )
+                val replies = tab.replies[post.number].orEmpty()
+                if (replies.isNotEmpty()) {
+                    Text(
+                        if (replies.size == 1) "1 reply" else "${replies.size} replies",
+                        Modifier.clickable { tab.showPosts(replies) }.padding(top = 6.dp, bottom = 2.dp),
+                        color = Color(theme.textSecondary), fontSize = 13.sp,
+                    )
+                }
             }
         }
     }
 }
 
+/** KurobaEx's coloured line on the left of posts that were not seen before. */
 @Composable
-private fun Subject(theme: KurobaTheme, post: Post) {
-    post.subject?.let { Text(it, color = Color(theme.postSubject), fontWeight = FontWeight.Bold) }
+private fun NewMark(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post) {
+    val strength = remember(post.number) { Animatable(1f) }
+    val seen = tab.seenAt[post.number]
+    val isNew = browser.options.markUnseen.on && post.number > tab.seenBefore
+    LaunchedEffect(seen, isNew) {
+        if (seen == null || !isNew) return@LaunchedEffect
+        val left = (FADE_MS - (System.currentTimeMillis() - seen)).toInt().coerceIn(0, FADE_MS)
+        strength.snapTo(left / FADE_MS.toFloat())
+        strength.animateTo(0f, tween(left, easing = LinearEasing))
+    }
+    Box(Modifier.width(4.dp).fillMaxHeight().alpha(if (isNew) strength.value else 0f).background(Color(theme.postUnseen)))
 }
 
-private fun flags(post: Post) = (if (post.sticky) "  Sticky" else "") + (if (post.closed) "  Closed" else "")
+/** Marks the searched text. */
+private fun AnnotatedString.withFound(theme: KurobaTheme, search: String?): AnnotatedString {
+    val wanted = search?.trim().orEmpty()
+    if (wanted.isEmpty()) return this
+    val source = this
+    return buildAnnotatedString {
+        append(source)
+        var from = source.text.indexOf(wanted, 0, ignoreCase = true)
+        while (from >= 0) {
+            addStyle(SpanStyle(background = Color(theme.accent), color = Color.White), from, from + wanted.length)
+            from = source.text.indexOf(wanted, from + wanted.length, ignoreCase = true)
+        }
+    }
+}
+
+@Composable
+private fun Subject(theme: KurobaTheme, post: Post, search: String? = null) {
+    post.subject?.let { Text(AnnotatedString(it).withFound(theme, search), color = Color(theme.postSubject), fontWeight = FontWeight.Bold) }
+}
+
+private fun flags(post: Post) = (if (post.sticky) "  Sticky" else "") + (if (post.closed) "  Closed" else "") +
+    (if (post.deleted) "  Deleted" else "")
 
 @Composable
 private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean) {
@@ -189,6 +237,12 @@ private fun commentText(
             withLink(LinkAnnotation.Clickable("$index", TextLinkStyles(style)) { action() }) { append(span.text + suffix) }
         }
     }
+}
+
+/** Threads that were opened before are dimmed in the catalog, as in KurobaEx. */
+private fun Modifier.seenThread(browser: Browser, board: Board, post: Post): Modifier {
+    val seen = browser.options.markSeenThreads.on && browser.places.find(board.code, post.number) != null
+    return if (seen) alpha(0.6f) else this
 }
 
 /** The chosen size for the longer side, and the picture's own shape. */

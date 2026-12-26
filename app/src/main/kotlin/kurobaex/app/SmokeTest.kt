@@ -45,6 +45,8 @@ suspend fun runSmokeTest(
     check(dao.get("smoke-test") == "ok") { "Database round trip failed" }
     println("Smoke: database ok")
 
+    var threadVersion = 1
+    var unchangedAnswers = 0
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/") { exchange ->
         val path = exchange.requestURI.path
@@ -52,10 +54,24 @@ suspend fun runSmokeTest(
             "/check" -> "<h1>Test page</h1><script>setTimeout(()=>document.cookie='passed=yes;path=/',1500)</script>".toByteArray()
             "/cookies" -> (exchange.requestHeaders.getFirst("Cookie").orEmpty() + "|" +
                 exchange.requestHeaders.getFirst("User-Agent").orEmpty()).toByteArray()
+            "/api/test/thread/900.json" -> when (threadVersion) {
+                1 -> """{"posts":[{"no":900,"sub":"Growing thread"},{"no":901,"com":"first"},{"no":902,"com":"second"}]}"""
+                2 -> """{"posts":[{"no":900,"sub":"Growing thread"},{"no":902,"com":"second"},{"no":903,"com":"new"}]}"""
+                else -> ""
+            }.toByteArray()
             else -> File(samples, path.substringAfterLast('/')).readBytes()
         }
         if (path == "/check") exchange.responseHeaders.add("Content-Type", "text/html")
-        exchange.sendResponseHeaders(200, body.size.toLong())
+        if (path.startsWith("/api/")) {
+            exchange.responseHeaders.add("Last-Modified", "version $threadVersion")
+            if (exchange.requestHeaders.getFirst("If-Modified-Since") == "version $threadVersion") {
+                unchangedAnswers++
+                exchange.sendResponseHeaders(304, -1)
+                exchange.close()
+                return@createContext
+            }
+        }
+        exchange.sendResponseHeaders(if (body.isEmpty()) 404 else 200, body.size.toLong())
         exchange.responseBody.use { it.write(body) }
     }
     server.executor = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
@@ -111,6 +127,41 @@ suspend fun runSmokeTest(
         check(browser.tabs.size == 6 && browser.activeTab == browser.tabs.last()) { "Closing a tab went wrong" }
         withTimeout(5_000) { while (dao.get("tabs")?.contains("Sample thread 6") != true) delay(50) }
         println("Smoke: catalog, tabs and popup ok")
+
+        // A thread on the small server that changes between refreshes.
+        browser.activate(tab)
+        val realApi = Chan4.api
+        Chan4.api = "$root/api"
+        browser.openThread(board, 900)
+        val growing = browser.activeTab!!
+        fun numbers() = growing.posts.items.map { it.number }
+        until("the thread to load") { numbers() == listOf(900L, 901L, 902L) }
+        until("its posts to count as seen") { growing.lastSeen == 902L }
+        growing.nextRefresh = 0
+        until("an unchanged answer") { unchangedAnswers == 1 && !growing.posts.loading }
+        check(growing.quietChecks == 1 && growing.nextRefresh > System.currentTimeMillis() + 25_000) { "Wrong waiting time" }
+        threadVersion = 2
+        growing.nextRefresh = 0
+        until("the new post to come by itself") { numbers() == listOf(900L, 901L, 902L, 903L) }
+        check(growing.posts.items[1].deleted && growing.quietChecks == 0) { "The removed post was not kept as deleted" }
+        until("the place to be saved") { browser.places.find("test", 900)?.lastSeen == 903L }
+        delay(300)
+        if (screenshots) screenshot("refresh")
+        threadVersion = 3
+        growing.nextRefresh = 0
+        until("the thread to be reported as deleted") { growing.gone }
+        check(numbers().size == 4 && !growing.canRefresh) { "The posts of a deleted thread must stay" }
+        Chan4.api = realApi
+        browser.closeTab(growing)
+
+        browser.activate(tab)
+        tab.search = "thread too"
+        until("the search to find a post") { tab.found == listOf(2) }
+        delay(700)
+        if (screenshots) screenshot("search")
+        press(KeyEvent.VK_ESCAPE)
+        until("Esc to close the search") { tab.search == null }
+        println("Smoke: refresh, deleted posts and thread search ok")
 
         val items = listOf("png" to 0, "webm" to 15).map { (type, place) ->
             MediaItem(PostImage("sample", type, "", "$root/sample.$type", false, 39_000, 640, 480), board, 100L, place)

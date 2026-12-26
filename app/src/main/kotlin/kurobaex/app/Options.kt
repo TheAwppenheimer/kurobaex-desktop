@@ -45,6 +45,10 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val restoreCatalog = option("restore-catalog", true)
     val restoreThread = option("restore-thread", true)
 
+    val autoRefresh = option("auto-refresh", true)
+    val markUnseen = option("mark-unseen-posts", true)
+    val markSeenThreads = option("mark-seen-threads", true)
+
     /** Everything on screen, in percent. */
     val zoom = Amount("zoom", 100, 50..200, this)
 

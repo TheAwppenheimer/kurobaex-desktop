@@ -74,6 +74,10 @@ fun main(args: Array<String>) {
     // The build check starts clean, without what an earlier run saved.
     val saved = if (smokeTest) emptyMap() else runBlocking { dao.all().associate { it.key to it.value } }
     val savedHistory = if (smokeTest) emptyList() else runBlocking { database.history().all() }
+    val savedPlaces = if (smokeTest) emptyList() else runBlocking {
+        database.places().removeOlderThan(System.currentTimeMillis() - 60L * 24 * 60 * 60 * 1000)
+        database.places().all()
+    }
     val savedTheme = saved["theme"]
     val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
@@ -98,12 +102,14 @@ fun main(args: Array<String>) {
         val browser = remember {
             val options = Options(saved, ::save)
             val history = History(database.history(), scope, options, savedHistory)
-            Browser(scope, directory, options, history, ::save) { proxy }.also {
+            Browser(scope, directory, options, history, Places(database.places(), scope, savedPlaces), ::save) { proxy }.also {
                 it.loadBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
             }
         }
+
+        LaunchedEffect(Unit) { browser.keepFresh { section != Section.SETTINGS && !windowState.isMinimized } }
 
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
@@ -124,6 +130,10 @@ fun main(args: Array<String>) {
                         true
                     }
                     browser.viewer?.onKey(event) { browser.viewer = null } == true -> true
+                    escape && !drawerOpen && browser.activeTab?.search != null -> {
+                        browser.activeTab?.search = null
+                        true
+                    }
                     escape && drawerOpen -> {
                         drawerOpen = false
                         true
@@ -141,6 +151,11 @@ fun main(args: Array<String>) {
                         val zoom = browser.options.zoom
                         when (event.key) {
                             Key.W -> browser.activeTab?.let(browser::closeTab)
+                            Key.F -> {
+                                val thread = browser.activeTab
+                                if (thread != null && !event.isShiftPressed) thread.search = thread.search ?: ""
+                                else browser.activeBoard?.let { it.search = it.search ?: "" }
+                            }
                             Key.T -> toggleTheme()
                             Key.B -> drawerOpen = !drawerOpen
                             Key.Comma -> section = if (section == Section.SETTINGS) Section.BROWSE else Section.SETTINGS

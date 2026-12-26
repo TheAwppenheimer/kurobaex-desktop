@@ -103,7 +103,7 @@ fun MainScreen(
                     when (section) {
                         Section.SETTINGS ->
                             SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
-                        else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
+                        else -> SplitPanes(theme, section, browser, catalogView, !minimized, onCatalogView)
                     }
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
@@ -124,6 +124,7 @@ private fun SplitPanes(
     section: Section,
     browser: Browser,
     catalogView: CatalogView,
+    visible: Boolean,
     onCatalogView: (CatalogView) -> Unit,
 ) {
     val split = browser.options.split
@@ -168,7 +169,7 @@ private fun SplitPanes(
                 // A small grip, so it is clear that this can be moved.
                 Box(Modifier.width(3.dp).height(48.dp).background(Color(theme.textHint), CircleShape))
             }
-            ThreadPane(theme, browser, Modifier.weight(1f))
+            ThreadPane(theme, browser, visible, Modifier.weight(1f))
         }
     }
 }
@@ -202,6 +203,13 @@ private fun SettingsPane(
         Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
         AmountSlider("Thumbnail size", browser.options.thumbnails)
         AmountSlider("Size of everything", browser.options.zoom)
+
+        Text("Threads", color = Color(theme.accent))
+        Column {
+            OptionItem("Automatically refresh the open thread", browser.options.autoRefresh)
+            OptionItem("Mark unseen posts", browser.options.markUnseen)
+            OptionItem("Dim threads you have opened in the catalog", browser.options.markSeenThreads)
+        }
 
         Text("Proxy (one for all sites; per-site proxies are not built yet)", color = Color(theme.accent))
         Row(verticalAlignment = Alignment.CenterVertically) {

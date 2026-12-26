@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
@@ -40,26 +41,41 @@ import androidx.compose.material.RadioButton
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
@@ -185,6 +201,7 @@ private fun BoardList(theme: KurobaTheme, browser: Browser) {
 
 private enum class Ask(val title: String, val hint: String, val problem: String) {
     IDENTIFIER("Open catalog/thread", "Address, /g/, g/123 or 123", "That is not a board or thread."),
+    POST("Go to post", "Post number", "That post is not in this thread."),
     MEDIA("Open media by url", "https://...", "That is not the address of an image or video."),
 }
 
@@ -317,7 +334,7 @@ private fun Catalog(
 
 /** Right pane: tabs, and the thread of the chosen one. */
 @Composable
-fun ThreadPane(theme: KurobaTheme, browser: Browser, modifier: Modifier) {
+fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier: Modifier) {
     Column(modifier.fillMaxHeight()) {
         val tab = browser.activeTab
         if (tab == null) {
@@ -327,28 +344,195 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, modifier: Modifier) {
             return@Column
         }
         TabStrip(theme, browser, tab)
-        PaneBar(theme, "/${tab.board.code}/  ${tab.title}", "${tab.posts.items.size} posts") {
-            IconAction("reload", "Refresh this thread", Color(theme.textPrimary)) { browser.reloadThread(tab) }
-        }
+        ThreadBar(theme, browser, tab)
+        if (tab.search != null) ThreadSearch(theme, tab)
         key(tab) {
+            val posts = tab.posts.items
             Box(Modifier.fillMaxSize()) {
                 Column {
-                    Content(theme, browser, tab.posts, { browser.reloadThread(tab) }) {
-                        ScrollingList(tab.posts.items, tab.listState) { ThreadPost(theme, browser, tab, it) }
+                    // Once posts are on screen, loading and problems are told at the end of the list instead.
+                    if (posts.isEmpty() || tab.posts.checkUrl != null) {
+                        Content(theme, browser, tab.posts, { browser.reloadThread(tab) }) {}
                     }
+                    val found = tab.found.getOrNull(tab.foundPlace)
+                    ScrollingList(
+                        posts, tab.listState,
+                        footer = if (posts.isEmpty()) null else ({ ThreadStatus(theme, browser, tab) }),
+                    ) { ThreadPost(theme, browser, tab, it, isFound = found != null && posts.getOrNull(found) === it) }
                 }
+                NewPosts(theme, tab, Modifier.align(Alignment.BottomCenter))
                 if (tab.popups.isNotEmpty()) QuotePopup(theme, browser, tab)
             }
-            LaunchedEffect(tab.goTo, tab.posts.items) {
-                val wanted = tab.goTo ?: return@LaunchedEffect
-                val position = tab.posts.items.indexOfFirst { it.number == wanted }
-                if (position >= 0) {
-                    tab.listState.scrollToItem(position)
+            LaunchedEffect(tab.goTo, posts) {
+                if (posts.isEmpty()) return@LaunchedEffect
+                val wanted = tab.goTo
+                val place = tab.returnTo
+                tab.returnTo = null
+                val position = posts.indexOfFirst { it.number == (wanted ?: place) }
+                if (position < 0) return@LaunchedEffect
+                tab.listState.scrollToItem(position)
+                if (wanted != null) {
                     tab.highlighted = wanted
                     tab.goTo = null
                 }
             }
+            LaunchedEffect(visible, posts) {
+                if (!visible) return@LaunchedEffect
+                snapshotFlow { tab.listState.layoutInfo.visibleItemsInfo.map { it.index } }.collect {
+                    // Until the saved place is restored, the top of the thread is not really being read.
+                    if (tab.returnTo == null) tab.onScreen(it)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
+    val tint = Color(theme.textPrimary)
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var menu by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    val page = Chan4.threadPage(tab.board.code, tab.number)
+    PaneBar(theme, "/${tab.board.code}/  ${tab.title}", "${tab.posts.items.size} posts") {
+        IconAction("search", "Search this thread (Ctrl+F)", tint) { tab.search = if (tab.search == null) "" else null }
+        IconAction("reload", "Refresh this thread", tint) { browser.reloadThread(tab) }
+        Box {
+            IconAction("more", "More", tint) { menu = true }
+            DropdownMenu(menu, { menu = false }) {
+                @Composable
+                fun Entry(title: String, action: () -> Unit) = DropdownMenuItem(onClick = {
+                    menu = false
+                    action()
+                }) { Text(title, fontSize = 14.sp) }
+
+                MissingItem("Reply")
+                MissingItem("Start thread download")
+                MissingItem("View manually hidden/removed posts")
+                MissingItem("Open in archive")
+                Entry("Open in a browser") { browser.openWebsite(page) }
+                Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
+                Entry("Go to post") { asking = true }
+                Entry("Top") { scope.launch { tab.listState.scrollToItem(0) } }
+                Entry("Bottom") { scope.launch { tab.listState.scrollToItem(tab.posts.items.size) } }
+            }
+        }
+    }
+    if (asking) {
+        AskDialog(Ask.POST, { asking = false }) { text ->
+            val number = text.trim().removePrefix(">>").toLongOrNull()
+            val exists = tab.posts.items.any { it.number == number }
+            if (exists) tab.goTo = number
+            exists
+        }
+    }
+}
+
+/** KurobaEx's search inside a thread: it marks what it finds and steps through it. */
+@Composable
+private fun ThreadSearch(theme: KurobaTheme, tab: ThreadTab) {
+    val focus = remember { FocusRequester() }
+    val text = tab.search.orEmpty()
+    LaunchedEffect(tab) { focus.requestFocus() }
+    LaunchedEffect(tab, text, tab.posts.items) {
+        delay(150) // Waits for a pause in typing.
+        val posts = tab.posts.items
+        val wasAt = tab.found.getOrNull(tab.foundPlace)
+        val found = withContext(Dispatchers.Default) {
+            if (text.isBlank()) emptyList() else posts.indices.filter { matchesSearch(posts[it], text) }
+        }
+        tab.found = found
+        tab.foundPlace = found.indexOf(wasAt).coerceAtLeast(0)
+    }
+    LaunchedEffect(tab, tab.found, tab.foundPlace) {
+        tab.found.getOrNull(tab.foundPlace)?.let { tab.listState.scrollToItem(it) }
+    }
+    Row(
+        Modifier.fillMaxWidth().background(Color(theme.primary)).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            text, { tab.search = it }, singleLine = true, label = { Text("Search in this thread") },
+            modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { event ->
+                val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (enter && event.type == KeyEventType.KeyDown) tab.moveFound(if (event.isShiftPressed) -1 else 1)
+                enter
+            },
+        )
+        Text(
+            if (text.isBlank()) "" else "${if (tab.found.isEmpty()) 0 else tab.foundPlace + 1}/${tab.found.size}",
+            Modifier.padding(horizontal = 10.dp), color = Color(theme.textSecondary),
+        )
+        IconAction("up", "Previous (Shift+Enter)", Color(theme.textPrimary)) { tab.moveFound(-1) }
+        IconAction("down", "Next (Enter)", Color(theme.textPrimary)) { tab.moveFound(1) }
+        IconAction("clear", "Close the search", Color(theme.textPrimary)) { tab.search = null }
+    }
+    DisposableEffect(tab) {
+        onDispose {
+            if (tab.search == null) {
+                tab.found = emptyList()
+                tab.foundPlace = 0
+            }
+        }
+    }
+}
+
+/** The last line of a thread: its state, the countdown and the totals. A click refreshes. */
+@Composable
+private fun ThreadStatus(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(500)
+            value = System.currentTimeMillis()
+        }
+    }
+    val first = tab.posts.items.firstOrNull()
+    val seconds = (tab.nextRefresh - now + 999) / 1000
+    val lines = buildList {
+        when {
+            tab.gone -> add("Deleted")
+            first?.archived == true -> add("Archived")
+            first?.closed == true -> add("Closed")
+        }
+        when {
+            tab.posts.loading -> add("Loading...")
+            tab.posts.error != null && !tab.gone -> {
+                add("Error while trying to update thread: ${tab.posts.error}")
+                add("Click to refresh")
+            }
+            !tab.canRefresh -> Unit
+            !browser.options.autoRefresh.on -> add("Click to refresh")
+            else -> add("Loading in ${seconds.coerceAtLeast(0)}s")
+        }
+        if (first != null) {
+            val people = if (first.uniqueIps >= 0) " / ${first.uniqueIps}P" else ""
+            add("${tab.posts.items.size - 1}R / ${tab.posts.items.drop(1).count { it.image != null }}I$people")
+        }
+    }
+    Text(
+        lines.joinToString("\n"),
+        Modifier.fillMaxWidth().clickable { browser.reloadThread(tab) }.padding(24.dp),
+        color = Color(theme.textSecondary), textAlign = TextAlign.Center,
+    )
+}
+
+/** "3 new posts - View", after a refresh brought posts that are further down. */
+@Composable
+private fun NewPosts(theme: KurobaTheme, tab: ThreadTab, modifier: Modifier) {
+    val (first, count) = tab.arrived ?: return
+    val scope = rememberCoroutineScope()
+    Row(
+        modifier.padding(16.dp).background(Color(theme.primary), RoundedCornerShape(6.dp)).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (count == 1) "1 new post" else "$count new posts")
+        TextButton(onClick = {
+            val place = tab.posts.items.indexOfFirst { it.number == first }
+            tab.arrived = null
+            scope.launch { if (place >= 0) tab.listState.scrollToItem(place) }
+        }) { Text("View") }
+        IconAction("clear", "Dismiss", Color(theme.textHint), size = 16.dp) { tab.arrived = null }
     }
 }
 
@@ -476,6 +660,7 @@ private fun <T> Content(
 private fun <T> ScrollingList(
     items: List<T>,
     state: LazyListState = rememberLazyListState(),
+    footer: (@Composable () -> Unit)? = null,
     row: @Composable (T) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -484,6 +669,7 @@ private fun <T> ScrollingList(
                 row(item)
                 Divider()
             }
+            if (footer != null) item { footer() }
         }
         VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }

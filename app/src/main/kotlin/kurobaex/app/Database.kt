@@ -30,6 +30,18 @@ data class HistoryEntity(
     val position: Long,
 )
 
+/** How far a thread was read. */
+@Entity(tableName = "thread_place", primaryKeys = ["board", "thread"])
+data class PlaceEntity(
+    val board: String,
+    val thread: Long,
+    /** The newest post that was on screen. */
+    val lastSeen: Long,
+    /** The post at the top of the screen. */
+    val topPost: Long,
+    val updated: Long,
+)
+
 @Dao
 interface SettingDao {
     @Query("SELECT value FROM setting WHERE `key` = :key")
@@ -60,17 +72,30 @@ interface HistoryDao {
     suspend fun clear()
 }
 
-@Database(entities = [SettingEntity::class, HistoryEntity::class], version = 2, exportSchema = false)
+@Dao
+interface PlaceDao {
+    @Query("SELECT * FROM thread_place")
+    suspend fun all(): List<PlaceEntity>
+
+    @Upsert
+    suspend fun put(place: PlaceEntity)
+
+    @Query("DELETE FROM thread_place WHERE updated < :time")
+    suspend fun removeOlderThan(time: Long)
+}
+
+@Database(entities = [SettingEntity::class, HistoryEntity::class, PlaceEntity::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun settings(): SettingDao
     abstract fun history(): HistoryDao
+    abstract fun places(): PlaceDao
 
     companion object {
         fun open(file: File): AppDatabase =
             Room.databaseBuilder<AppDatabase>(name = file.absolutePath)
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
-                .addMigrations(AddHistory)
+                .addMigrations(AddHistory, AddPlaces)
                 .build()
     }
 }
@@ -80,6 +105,16 @@ private object AddHistory : Migration(1, 2) {
         connection.execSQL(
             "CREATE TABLE IF NOT EXISTS `nav_history` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
                 "`title` TEXT NOT NULL, `thumbnail` TEXT, `pinned` INTEGER NOT NULL, `position` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`board`, `thread`))",
+        )
+    }
+}
+
+private object AddPlaces : Migration(2, 3) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `thread_place` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
+                "`lastSeen` INTEGER NOT NULL, `topPost` INTEGER NOT NULL, `updated` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`board`, `thread`))",
         )
     }
