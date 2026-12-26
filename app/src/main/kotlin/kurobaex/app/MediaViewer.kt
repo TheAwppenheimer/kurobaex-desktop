@@ -482,6 +482,8 @@ private fun VideoPlayer(
         Canvas(Modifier.fillMaxSize()) {
             val picture = frame ?: return@Canvas
             val area = fit(picture.width, picture.height)
+            // mpv leaves the pictures' transparency byte empty, so without this the thread would shine through.
+            drawRect(Color.Black, area.first, area.second)
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawImageRect(
                     picture,

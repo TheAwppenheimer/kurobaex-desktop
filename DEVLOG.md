@@ -12,3 +12,4 @@
 - Trials passed on the build server: image and video in a viewer window (screenshots checked), and the browser window returning a cookie from a test page. No real Cloudflare check has been tried.
 - User approved mpv and WebView2, and reported: no video sound, no controls, and a separate window unlike the original. Cause: an embedded mpv gets no input. The viewer now opens over the app with its own controls; the build presses real keys to check them. The build server has no speakers, so sound itself needs a person.
 - Milestone 3 started: tabs, quote popups, links, catalog layouts.
+- User described the original's viewer, history panel and tablet layout. Rebuilt all three from the source code: viewer controls over the video, history panel behind the menu button, board tabs, 1/3 and 2/3 split. Videos are now drawn by the app (agreed with the user, who was told it may cost some smoothness).

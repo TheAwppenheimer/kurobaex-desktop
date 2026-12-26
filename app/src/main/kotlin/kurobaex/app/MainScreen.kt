@@ -59,7 +59,7 @@ fun KurobaMaterial(theme: KurobaTheme, content: @Composable () -> Unit) {
         onBackground = Color(theme.textPrimary),
         onSurface = Color(theme.textPrimary),
     )
-    // KurobaEx's text size on a tablet.
+    // KurobaEx's default text size.
     val text = MaterialTheme.typography.run { copy(body1 = body1.copy(fontSize = 16.sp, letterSpacing = 0.sp)) }
     MaterialTheme(colors = colors, typography = text, content = content)
 }
@@ -87,7 +87,10 @@ fun MainScreen(
                     else -> SplitPanes(theme, section, browser, catalogView, onCatalogView)
                 }
             }
-            if (drawerOpen) Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) }
+            // The box lets the panel keep its own width; Surface would stretch it over the window.
+            if (drawerOpen) {
+                Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }
+            }
         }
     }
 }

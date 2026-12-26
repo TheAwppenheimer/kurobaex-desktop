@@ -24,5 +24,6 @@
 
 ## Milestone 3
 - [x] Tabs, quote popups, links, three catalog layouts (4chan)
-- [ ] History, auto refresh, unseen marks, catalog sorting and search
+- [x] Layout after the original's tablet mode; board tabs, history panel, catalog menu, sorting and search
+- [ ] Auto refresh, unseen marks, thread search and menu, board archive, hidden threads
 - [ ] Then one site per engine family, then the rest
