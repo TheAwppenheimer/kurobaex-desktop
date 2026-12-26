@@ -2,7 +2,7 @@
 
 An unofficial Windows 10/11 port of [KurobaEx](https://github.com/K1rakishou/Kuroba-Experimental), written in Kotlin with Compose Desktop. Licensed under GPLv3 (see `COPYING.txt`). Original work and theme colors are by K1rakishou and contributors.
 
-**Status: early foundation, not yet built or tested on Windows.** You cannot browse boards yet.
+**Status: early foundation.** It builds and starts on GitHub's Windows server; it has not yet been tried on a Windows 10 or 11 PC. You cannot browse boards yet.
 
 ## What the code contains
 - Main window with a side panel and two resizable panes (the panes are labelled "not built yet")

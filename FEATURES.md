@@ -4,10 +4,10 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 
 | Feature | Status |
 | --- | --- |
-| Dark and light built-in themes | 2: main colors only, untested |
+| Dark and light built-in themes | 2: main colors only, not yet tried by a person |
 | Theme editor, gallery, holiday themes | 3 |
-| Proxies | 2: one global proxy, no login, untested |
-| Split layout with resizable panes | 2: empty panes, untested |
+| Proxies | 2: one global proxy, no login, not yet tried by a person |
+| Split layout with resizable panes | 2: empty panes, not yet tried by a person |
 | DNS-over-HTTPS, custom user agent | 3 |
 | Sites: 4chan, Dvach, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 3 |
 | Archives: ArchivedMoe, ArchiveOfSins, B4k, DesuArchive, Fireden, 4plebs, Warosu | 3 |
