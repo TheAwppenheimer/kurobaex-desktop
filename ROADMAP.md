@@ -13,7 +13,9 @@
 
 ## Left in milestone 2
 - [x] First successful build and start on Windows (build server)
-- [ ] Install and check on a Windows 10 or 11 PC
-- [ ] Trial: reuse one KurobaEx site engine
+- [x] Connection test works on the user's PC (26 Dec 2026)
+- [ ] Check themes, side panel and portable use on that PC
+- [x] Trial: reuse KurobaEx's HTML parser (`parser` module)
+- [ ] Trial: reuse one KurobaEx site engine (needs its data models)
 - [ ] Trial: mpv video inside the window
 - [ ] Trial: browser window for security checks

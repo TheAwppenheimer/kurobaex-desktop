@@ -8,6 +8,8 @@ Layers, each using only the ones below it:
 4. Storage and network (`app`: `Database.kt`, `Network.kt`)
 5. Windows services (notifications, tray, secure storage, mpv): not built
 
+`parser` is KurobaEx's core-parser module, with Android logging replaced; its tests are included.
+
 `core` holds logic with no UI or library dependencies, so it is quick to test.
 
 Choices: Kotlin, Compose Desktop, Room with bundled SQLite, OkHttp. Versions of Kotlin, KSP, Room, OkHttp and coroutines match KurobaEx's `libs.versions.toml`.
