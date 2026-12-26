@@ -102,19 +102,21 @@ fun Drawer(
                     selected = emptySet()
                 }
                 IconAction("clear", "Delete selected", Color(theme.textPrimary)) {
-                    history.delete(chosen)
+                    browser.deleteHistory(chosen)
                     selected = emptySet()
                 }
                 TextButton(onClick = { selected = emptySet() }) { Text("Done") }
             }
         }
 
-        val shown = history.entries.filter {
+        val options = browser.options
+        val visible = drawerEntries(browser)
+        val shown = visible.filter {
             it.title.contains(search.trim(), true) || "/${it.board}/".contains(search.trim(), true)
         }
         when {
-            !browser.options.drawerHistory.on -> Message(theme, "Navigation history is turned off in the menu above.")
-            history.entries.isEmpty() ->
+            visible.isEmpty() && !options.drawerHistory.on -> Message(theme, "Navigation history is turned off in the menu above.")
+            visible.isEmpty() ->
                 Message(theme, "Navigation history is empty.\n\nOpen a board or a thread to add it here.")
             shown.isEmpty() -> Message(theme, "Nothing found for \"${search.trim()}\"")
             else -> HistoryItems(theme, browser, shown, selected, ::open) { entry ->
@@ -123,6 +125,19 @@ fun Drawer(
             }
         }
     }
+}
+
+/** Bookmarked threads can be shown without tracking history, and the other way round. */
+private fun drawerEntries(browser: Browser): List<HistoryEntity> {
+    val history = browser.history.entries
+    val bookmarked = browser.bookmarks.all.map { it.board to it.thread }.toSet()
+    fun HistoryEntity.isBookmark() = (board to thread) in bookmarked
+    val visited = if (browser.options.drawerHistory.on) history.filterNot { it.isBookmark() } else emptyList()
+    if (!browser.options.drawerBookmarks.on) return visited
+    if (!browser.options.drawerHistory.on) {
+        return browser.bookmarks.all.map { HistoryEntity(it.board, it.thread, it.title, it.thumbnail, pinned = false, position = 0) }
+    }
+    return history
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -161,11 +176,11 @@ private fun Header(
             DropdownMenu(menu, { menu = false }) {
                 OptionItem("Grid mode", options.drawerGrid)
                 OptionItem("Move last accessed thread/catalog to top", options.drawerMoveToTop)
-                MissingItem("Display bookmarked threads", "needs bookmarks")
+                OptionItem("Display bookmarked threads", options.drawerBookmarks)
                 OptionItem("Track and display navigation history", options.drawerHistory)
                 OptionItem("Show delete navigation history button", options.drawerDeleteButton)
-                MissingItem("Delete bookmark(s) when navigation history deleted", "needs bookmarks")
-                MissingItem("Delete navigation history when bookmark(s) deleted", "needs bookmarks")
+                OptionItem("Delete bookmark(s) when navigation history deleted", options.bookmarkGoesWithHistory)
+                OptionItem("Delete navigation history when bookmark(s) deleted", options.historyGoesWithBookmark)
                 OptionItem("Restore last visited catalog upon app start", options.restoreCatalog)
                 OptionItem("Restore last visited thread upon app start", options.restoreThread)
                 DropdownMenuItem(onClick = {
@@ -216,6 +231,9 @@ private fun ColumnScope.HistoryItems(
                     HistoryEntry(theme, browser, entry, selected, onOpen, onSelect) {
                         Column(Modifier.fillMaxWidth().padding(2.dp)) {
                             Picture(theme, browser, entry, Modifier.fillMaxWidth().height(104.dp))
+                            browser.bookmarks.find(entry.board, entry.thread)?.let {
+                                Text(bookmarkCount(theme, it), Modifier.fillMaxWidth(), fontSize = 12.sp, textAlign = TextAlign.Center)
+                            }
                             Text(
                                 entry.title, Modifier.fillMaxWidth(), maxLines = 4, fontSize = 12.sp, lineHeight = 15.sp,
                                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -233,9 +251,10 @@ private fun ColumnScope.HistoryItems(
                         Row(Modifier.fillMaxWidth().padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Picture(theme, browser, entry, Modifier.size(72.dp).clip(CircleShape))
                             Text(
-                                entry.title, Modifier.padding(start = 8.dp), maxLines = 1,
+                                entry.title, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            browser.bookmarks.find(entry.board, entry.thread)?.let { Text(bookmarkCount(theme, it), fontSize = 13.sp) }
                         }
                     }
                 }
@@ -270,7 +289,7 @@ private fun HistoryEntry(
             IconAction(
                 "clear", "Delete ${entry.title}", Color.White,
                 Modifier.size(DELETE_SIZE).background(Color(0x50000000), CircleShape), size = DELETE_SIZE,
-            ) { browser.history.delete(listOf(entry)) }
+            ) { browser.deleteHistory(listOf(entry)) }
         }
         if (entry.pinned) {
             Icon(icon("pin"), "Pinned", Modifier.align(Alignment.TopEnd).size(18.dp), tint = Color(theme.accent))
@@ -282,8 +301,12 @@ private fun HistoryEntry(
             }
             DropdownMenuItem(onClick = act { onSelect(entry) }) { Text("Select") }
             DropdownMenuItem(onClick = act { browser.history.togglePin(listOf(entry)) }) { Text("Pin/unpin") }
-            MissingItem("Bookmark/unbookmark")
-            DropdownMenuItem(onClick = act { browser.history.delete(listOf(entry)) }) { Text("Delete") }
+            if (entry.thread != 0L) {
+                DropdownMenuItem(onClick = act {
+                    browser.toggleBookmark(entry.board, entry.thread, entry.title, entry.thumbnail, null)
+                }) { Text("Bookmark/unbookmark") }
+            }
+            DropdownMenuItem(onClick = act { browser.deleteHistory(listOf(entry)) }) { Text("Delete") }
         }
     }
 }

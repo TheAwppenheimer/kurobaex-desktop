@@ -2,6 +2,7 @@ package kurobaex.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class CoreTest {
@@ -45,5 +46,30 @@ class CoreTest {
         assertEquals(300, refreshWait(50, 100))
         assertEquals(40, refreshWait(0, 5000))
         assertEquals(600, refreshWait(50, 9000))
+    }
+
+    @Test
+    fun patternsInAllThreeForms() {
+        fun found(pattern: String, text: String) = compilePattern(pattern).matcher(text).find()
+        assertEquals(true, found("/linux \\d+/i", "Linux 6"))
+        assertEquals(false, found("/linux/", "Linux"))
+        assertEquals(true, found("\"c++ (new)\"", "About C++ (new)"))
+        assertEquals(true, found("cat dog", "my dog"))
+        assertEquals(false, found("cat", "category"))
+        assertEquals(true, found("cat*", "category"))
+        assertFailsWith<IllegalArgumentException> { compilePattern("/(/") }
+        assertFailsWith<IllegalArgumentException> { compilePattern("/a/x") }
+        assertFailsWith<IllegalArgumentException> { compilePattern("  ") }
+    }
+
+    @Test
+    fun groupRulesAreJoinedWithAndOr() {
+        val board = GroupMatcher(MatcherPart.BOARD, "g")
+        val subject = GroupMatcher(MatcherPart.SUBJECT, "linux")
+        fun fits(rules: List<GroupMatcher>, board: String, subject: String) = matchesGroup(rules, "4chan", board, subject, "")
+        assertEquals(true, fits(listOf(board, subject), "g", "Linux"))
+        assertEquals(false, fits(listOf(board, subject), "v", "Linux"))
+        assertEquals(true, fits(listOf(board.copy(orNext = true), subject), "v", "Linux"))
+        assertEquals(false, fits(emptyList(), "g", "Linux"))
     }
 }

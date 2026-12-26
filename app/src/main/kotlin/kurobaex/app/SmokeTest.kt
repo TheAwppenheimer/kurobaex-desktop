@@ -6,6 +6,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kurobaex.core.GroupMatcher
+import kurobaex.core.MatcherPart
 import kurobaex.sites.Board
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
@@ -26,6 +28,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 
 /**
@@ -38,6 +41,7 @@ suspend fun runSmokeTest(
     samples: File,
     showView: (CatalogView) -> Unit,
     showDrawer: (Boolean) -> Unit,
+    showSection: (Section) -> Unit,
     window: Window,
     screenshots: Boolean,
 ) {
@@ -47,10 +51,11 @@ suspend fun runSmokeTest(
 
     var threadVersion = 1
     var unchangedAnswers = 0
+    val pages = ConcurrentHashMap<String, String>()
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/") { exchange ->
         val path = exchange.requestURI.path
-        val body = when (path) {
+        val body = pages[path]?.toByteArray() ?: when (path) {
             "/check" -> "<h1>Test page</h1><script>setTimeout(()=>document.cookie='passed=yes;path=/',1500)</script>".toByteArray()
             "/cookies" -> (exchange.requestHeaders.getFirst("Cookie").orEmpty() + "|" +
                 exchange.requestHeaders.getFirst("User-Agent").orEmpty()).toByteArray()
@@ -59,10 +64,10 @@ suspend fun runSmokeTest(
                 2 -> """{"posts":[{"no":900,"sub":"Growing thread"},{"no":902,"com":"second"},{"no":903,"com":"new"}]}"""
                 else -> ""
             }.toByteArray()
-            else -> File(samples, path.substringAfterLast('/')).readBytes()
+            else -> File(samples, path.substringAfterLast('/')).let { if (it.exists()) it.readBytes() else ByteArray(0) }
         }
         if (path == "/check") exchange.responseHeaders.add("Content-Type", "text/html")
-        if (path.startsWith("/api/")) {
+        if (path == "/api/test/thread/900.json") {
             exchange.responseHeaders.add("Last-Modified", "version $threadVersion")
             if (exchange.requestHeaders.getFirst("If-Modified-Since") == "version $threadVersion") {
                 unchangedAnswers++
@@ -151,8 +156,61 @@ suspend fun runSmokeTest(
         growing.nextRefresh = 0
         until("the thread to be reported as deleted") { growing.gone }
         check(numbers().size == 4 && !growing.canRefresh) { "The posts of a deleted thread must stay" }
-        Chan4.api = realApi
         browser.closeTab(growing)
+
+        // Bookmarks, on the same small server.
+        val bookmarks = browser.bookmarks
+        val told = mutableListOf<String>()
+        val realNotify = browser.notify
+        browser.notify = { title, text, _ -> told.add("$title: $text") }
+        val opening = """{"posts":[{"no":920,"sub":"Linux thread","tim":1,"ext":".png"},{"no":921,"com":"mine"}"""
+        pages["/api/test/thread/920.json"] = "$opening]}"
+        pages["/api/test/threads.json"] = """[{"page":1,"threads":[{"no":1}]},{"page":2,"threads":[{"no":920}]}]"""
+        val group = bookmarks.createGroup("Penguins")!!
+        check(bookmarks.createGroup("penguins") == null) { "Two groups with one name" }
+        bookmarks.setRules(group, listOf(GroupMatcher(MatcherPart.BOARD, "test"), GroupMatcher(MatcherPart.SUBJECT, "/linux/i")))
+        browser.openThread(board, 920)
+        val linux = browser.activeTab!!
+        until("the bookmarked thread to be read") { linux.lastSeen == 921L }
+        browser.toggleBookmark(linux)
+        bookmarks.toggleMine("test", 920, 921)
+        fun entry() = bookmarks.find("test", 920)!!
+        check(entry().groupId == group.id) { "The matcher did not choose the group" }
+        until("the bookmark to know its thread") { entry().fetched && entry().unread == 0 }
+        browser.toggleBookmark("test", 100, "Sample thread 1", "$root/sample.png", posts[0])
+        pages["/api/test/thread/100.json"] = """{"posts":[{"no":100,"sub":"Sample thread 1"},{"no":101,"com":"a"},{"no":102,"com":"b"}]}"""
+        browser.activate(tab)
+        browser.checkBookmarksNow()
+        until("the pages to be known") { entry().page == 2 && entry().pages == 2 }
+        val quote = """<a href=\"#p921\" class=\"quotelink\">&gt;&gt;921</a>"""
+        pages["/api/test/thread/920.json"] = """$opening,{"no":922,"com":"$quote hello"},{"no":923,"com":"other"}]}"""
+        browser.checkBookmarksNow()
+        until("the new posts to be counted") { entry().unread == 2 && entry().unreadReplies == 1 }
+        until("the reply to be told") { told == listOf("Linux thread: You have 1 replies in 1 thread(s)") }
+        showSection(Section.BOOKMARKS)
+        delay(1_500)
+        if (screenshots) screenshot("bookmarks")
+        browser.options.bookmarksGrid.on = true
+        delay(1_000)
+        if (screenshots) screenshot("bookmarksgrid")
+        browser.openBookmark(entry())
+        until("reading to clear the counts") { entry().unread == 0 && entry().unreadReplies == 0 }
+        delay(500)
+        if (screenshots) screenshot("mine")
+        pages.remove("/api/test/thread/920.json")
+        browser.closeTab(linux)
+        browser.activate(tab)
+        browser.checkBookmarksNow()
+        until("the deleted thread to be noticed") { entry().deleted && !entry().watching }
+        bookmarks.deleteGroup(group)
+        check(entry().groupId == DEFAULT_GROUP) { "Deleting a group lost its bookmark" }
+        browser.deleteBookmarks(bookmarks.all)
+        until("the bookmarks to be gone") { bookmarks.all.isEmpty() }
+        browser.notify = realNotify
+        browser.notify("Build check", "A message from the tray", null)
+        showSection(Section.BROWSE)
+        Chan4.api = realApi
+        println("Smoke: bookmarks, groups, own posts and notifications ok")
 
         browser.activate(tab)
         tab.search = "thread too"

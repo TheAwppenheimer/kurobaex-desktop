@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.CircularProgressIndicator
@@ -128,9 +129,20 @@ fun BoardBar(
             }
         }
         listOf(Section.BOOKMARKS, Section.SETTINGS).forEach { other ->
-            IconAction(other.icon, other.title, if (section == other) Color(theme.accent) else tint) {
-                browser.viewer = null
-                onSection(if (section == other) Section.BROWSE else other)
+            Box {
+                IconAction(other.icon, other.title, if (section == other) Color(theme.accent) else tint) {
+                    browser.viewer = null
+                    onSection(if (section == other) Section.BROWSE else other)
+                }
+                val unread = if (other == Section.BOOKMARKS) browser.bookmarks.unread else 0
+                if (unread > 0) {
+                    val color = if (browser.bookmarks.unreadReplies > 0) theme.counterReplies else theme.counterNormal
+                    Text(
+                        if (unread > 99) "99+" else "$unread",
+                        Modifier.align(Alignment.TopEnd).background(Color(color), CircleShape).padding(horizontal = 4.dp),
+                        color = Color.White, fontSize = 10.sp, lineHeight = 13.sp,
+                    )
+                }
             }
         }
         if (window != null) WindowButtons(window, tint)
@@ -310,13 +322,19 @@ private fun Catalog(
     val cardHeight = (170 + 130 * size / 100).dp
     when (view) {
         CatalogView.LIST ->
-            ScrollingList(threads, tab.listState) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
+            ScrollingList(threads, tab.listState) {
+                ThreadMenu(browser, board, it) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
+            }
         CatalogView.GRID -> Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 GridCells.Adaptive(cell), Modifier.fillMaxSize().padding(end = 10.dp), tab.gridState,
                 PaddingValues(6.dp), verticalArrangement = gap, horizontalArrangement = gap,
             ) {
-                items(threads) { CatalogCard(theme, browser, board, it, threads, Modifier.height(cardHeight)) { onOpen(it) } }
+                items(threads) {
+                    ThreadMenu(browser, board, it) {
+                        CatalogCard(theme, browser, board, it, threads, Modifier.height(cardHeight)) { onOpen(it) }
+                    }
+                }
             }
             VerticalScrollbar(
                 rememberScrollbarAdapter(tab.gridState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
@@ -327,7 +345,9 @@ private fun Catalog(
             StaggeredGridCells.Adaptive(cell), Modifier.fillMaxSize(), tab.staggeredState,
             contentPadding = PaddingValues(6.dp), verticalItemSpacing = 6.dp, horizontalArrangement = gap,
         ) {
-            items(threads) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
+            items(threads) {
+                ThreadMenu(browser, board, it) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
+            }
         }
     }
 }
@@ -396,6 +416,11 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
     var asking by remember { mutableStateOf(false) }
     val page = Chan4.threadPage(tab.board.code, tab.number)
     PaneBar(theme, "/${tab.board.code}/  ${tab.title}", "${tab.posts.items.size} posts") {
+        val marked = browser.bookmarks.find(tab.board.code, tab.number) != null
+        IconAction(
+            if (marked) "bookmark" else "bookmark-off", if (marked) "Remove the bookmark" else "Bookmark this thread",
+            if (marked) Color(theme.accent) else tint,
+        ) { browser.toggleBookmark(tab) }
         IconAction("search", "Search this thread (Ctrl+F)", tint) { tab.search = if (tab.search == null) "" else null }
         IconAction("reload", "Refresh this thread", tint) { browser.reloadThread(tab) }
         Box {
@@ -607,7 +632,7 @@ fun QuotePopup(theme: KurobaTheme, browser: Browser, tab: ThreadTab, onShowInThr
 }
 
 @Composable
-private fun PaneBar(
+fun PaneBar(
     theme: KurobaTheme,
     title: String,
     subtitle: String? = null,

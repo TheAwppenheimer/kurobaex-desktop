@@ -33,13 +33,14 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "KurobaEx Desktop"
-            packageVersion = "0.7.0"
+            packageVersion = "0.8.0"
             description = "Unofficial Windows port of KurobaEx (GPLv3)"
             includeAllModules = true
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             licenseFile.set(rootProject.file("COPYING.txt"))
             windows {
                 menu = true
+                iconFile.set(project.file("icon.ico"))
                 shortcut = true
                 perUserInstall = true
                 upgradeUuid = "9d0c3c2e-5a8b-4f0e-9a5e-2b7f4f1c6a31"

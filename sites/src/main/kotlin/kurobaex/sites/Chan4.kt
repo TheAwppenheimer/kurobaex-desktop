@@ -16,6 +16,8 @@ object Chan4 {
 
     fun threadUrl(board: String, thread: Long) = "$api/$board/thread/$thread.json"
 
+    fun pagesUrl(board: String) = "$api/$board/threads.json"
+
     fun boardPage(board: String) = "https://boards.4chan.org/$board/"
 
     fun threadPage(board: String, thread: Long) = "https://boards.4chan.org/$board/thread/$thread"
@@ -60,6 +62,24 @@ object Chan4 {
         return threads
     }
 
+    /** For each page of a board, the numbers of its threads. */
+    fun readPages(source: Reader): List<List<Long>> {
+        val pages = mutableListOf<List<Long>>()
+        JsonReader(source).use { reader ->
+            reader.readArray {
+                val threads = mutableListOf<Long>()
+                reader.readFields { key ->
+                    if (key != "threads") return@readFields reader.skipValue()
+                    reader.readArray {
+                        reader.readFields { field -> if (field == "no") threads.add(reader.nextLong()) else reader.skipValue() }
+                    }
+                }
+                pages.add(threads)
+            }
+        }
+        return pages
+    }
+
     fun readThread(source: Reader, board: Board): List<Post> {
         val posts = mutableListOf<Post>()
         JsonReader(source).use { reader ->
@@ -80,6 +100,8 @@ object Chan4 {
         var replies = 0
         var lastModified = 0L
         var archived = false
+        var bumpLimit = false
+        var imageLimit = false
         var uniqueIps = -1
         var images = 0
         var sticky = false
@@ -101,6 +123,8 @@ object Chan4 {
                 "com" -> comment = reader.nextString()
                 "time" -> time = reader.nextLong()
                 "archived" -> archived = reader.nextInt() == 1
+                "bumplimit" -> bumpLimit = reader.nextInt() == 1
+                "imagelimit" -> imageLimit = reader.nextInt() == 1
                 "unique_ips" -> uniqueIps = reader.nextInt()
                 "last_modified" -> lastModified = reader.nextLong()
                 "replies" -> replies = reader.nextInt()
@@ -132,7 +156,7 @@ object Chan4 {
         } else {
             null
         }
-        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified, archived, uniqueIps)
+        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified, archived, bumpLimit, imageLimit, uniqueIps)
     }
 
     private inline fun JsonReader.readFields(field: (String) -> Unit) {

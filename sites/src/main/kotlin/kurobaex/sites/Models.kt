@@ -28,6 +28,8 @@ data class Post(
     val image: PostImage?,
     val lastModified: Long = 0,
     val archived: Boolean = false,
+    val bumpLimit: Boolean = false,
+    val imageLimit: Boolean = false,
     /** Known for the first post only, and not on every board. */
     val uniqueIps: Int = -1,
     /** Removed from the site while the thread was open here. */

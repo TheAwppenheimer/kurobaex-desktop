@@ -16,10 +16,17 @@ class Places(private val dao: PlaceDao, private val scope: CoroutineScope, saved
 
     fun store(tab: ThreadTab) {
         if (tab.lastSeen == 0L) return
-        val old = find(tab.board.code, tab.number)
-        if (old != null && old.lastSeen == tab.lastSeen && old.topPost == tab.topPost) return
-        val place = PlaceEntity(tab.board.code, tab.number, tab.lastSeen, tab.topPost, System.currentTimeMillis())
-        places[key(place.board, place.thread)] = place
+        put(tab.board.code, tab.number, tab.lastSeen, tab.topPost)
+    }
+
+    fun markRead(board: String, thread: Long, post: Long) = put(board, thread, post, find(board, thread)?.topPost ?: 0L)
+
+    private fun put(board: String, thread: Long, seen: Long, top: Long) {
+        val old = find(board, thread)
+        val lastSeen = maxOf(seen, old?.lastSeen ?: 0L)
+        if (old != null && old.lastSeen == lastSeen && old.topPost == top) return
+        val place = PlaceEntity(board, thread, lastSeen, top, System.currentTimeMillis())
+        places[key(board, thread)] = place
         scope.launch { dao.put(place) }
     }
 }

@@ -3,6 +3,9 @@ package kurobaex.app
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuDataProvider
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Board
+import kurobaex.sites.Chan4
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostLink
@@ -57,6 +62,49 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZone(ZoneId.systemDefault())
+
+/** The right-click menu of a thread in the catalog. */
+@Composable
+fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val page = Chan4.threadPage(board.code, post.number)
+    ContextMenuArea(
+        items = {
+            val marked = browser.bookmarks.find(board.code, post.number) != null
+            listOf(
+                ContextMenuItem(if (marked) "Remove the bookmark" else "Bookmark") {
+                    browser.toggleBookmark(board.code, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
+                },
+                ContextMenuItem("Open in a browser") { browser.openWebsite(page) },
+                ContextMenuItem("Copy the link") { clipboard.setText(AnnotatedString(page)) },
+            )
+        },
+        content = content,
+    )
+}
+
+/** The right-click menu of a post. Over selected text it also offers to copy that. */
+@Composable
+private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boolean, content: @Composable () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    ContextMenuDataProvider(
+        items = {
+            listOf(
+                ContextMenuItem(if (isMine) "Unmark as my post" else "Mark as my post") {
+                    browser.bookmarks.toggleMine(tab.board.code, tab.number, post.number)
+                },
+                ContextMenuItem("Copy the post's text") {
+                    clipboard.setText(AnnotatedString(commentSpans(post.commentHtml).joinToString("") { it.text }))
+                },
+                ContextMenuItem("Copy the post's link") {
+                    clipboard.setText(AnnotatedString(Chan4.threadPage(tab.board.code, tab.number) + "#p${post.number}"))
+                },
+            )
+        },
+    ) {
+        ContextMenuArea(items = { emptyList() }, content = content)
+    }
+}
 
 /** A thread in the catalog's list view. */
 @Composable
@@ -102,6 +150,12 @@ private const val FADE_MS = 4_000
 /** A post in a thread or a quote popup, with clickable quotes and links. */
 @Composable
 fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean = false) {
+    val mine = browser.bookmarks.myPosts(tab.board.code, tab.number)
+    PostMenu(browser, tab, post, post.number in mine) { PostContent(theme, browser, tab, post, isFound, mine) }
+}
+
+@Composable
+private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean, mine: Set<Long>) {
     val marked = tab.highlighted == post.number || isFound
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min)
@@ -117,12 +171,12 @@ fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post,
                 SelectionContainer {
                     Column {
                         Subject(theme, post, tab.search)
-                        Details(theme, post, inCatalog = false)
+                        Details(theme, post, inCatalog = false, isMine = post.number in mine)
                         var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
-                        val text = remember(post, theme, revealed, tab.search) {
+                        val text = remember(post, theme, revealed, tab.search, mine) {
                             val spans = commentSpans(post.commentHtml)
                             commentText(
-                                theme, spans, tab.number, revealed,
+                                theme, spans, tab.number, revealed, mine,
                                 onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
                                 onLink = { browser.follow(tab, it) },
                             ).withFound(theme, tab.search)
@@ -182,9 +236,10 @@ private fun flags(post: Post) = (if (post.sticky) "  Sticky" else "") + (if (pos
     (if (post.deleted) "  Deleted" else "")
 
 @Composable
-private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean) {
+private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean, isMine: Boolean = false) {
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = Color(theme.postName))) { append(post.name ?: "Anonymous") }
+        if (isMine) withStyle(SpanStyle(color = Color(theme.accent), fontWeight = FontWeight.Bold)) { append(" (You)") }
         append("  No.${post.number}  ")
         append(timeFormat.format(Instant.ofEpochSecond(post.unixSeconds)))
         if (inCatalog) append("  R: ${post.replies}  I: ${post.imageCount}")
@@ -195,7 +250,7 @@ private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean) {
 
 @Composable
 private fun CatalogComment(theme: KurobaTheme, post: Post, lines: Int) {
-    val text = remember(post, theme) { commentText(theme, commentSpans(post.commentHtml), null, emptySet(), {}, null) }
+    val text = remember(post, theme) { commentText(theme, commentSpans(post.commentHtml), null, emptySet(), emptySet(), {}, null) }
     if (text.isNotEmpty()) Text(text, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
 
@@ -205,6 +260,7 @@ private fun commentText(
     spans: List<Span>,
     thread: Long?,
     revealed: Set<Int>,
+    mine: Set<Long>,
     onReveal: (Int) -> Unit,
     onLink: ((LinkTarget) -> Unit)?,
 ): AnnotatedString = buildAnnotatedString {
@@ -221,6 +277,7 @@ private fun commentText(
         }
         val suffix = when {
             span.kind != SpanKind.QUOTE -> ""
+            target is PostLink && target.post in mine -> " (You)"
             target is PostLink && target.post == thread -> " (OP)"
             target is ThreadLink && target.thread != thread -> " \u2192"
             else -> ""

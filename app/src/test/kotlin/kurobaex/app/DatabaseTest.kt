@@ -27,6 +27,9 @@ class DatabaseTest {
             val place = PlaceEntity("g", 5, lastSeen = 9, topPost = 7, updated = 1)
             database.places().put(place)
             assertEquals(listOf(place), database.places().all())
+            val bookmark = BookmarkEntity("g", 5, "Title", null, DEFAULT_GROUP, created = 1, position = 1)
+            database.bookmarks().put(listOf(bookmark))
+            assertEquals(listOf(bookmark), database.bookmarks().all())
         }
         database.close()
     }

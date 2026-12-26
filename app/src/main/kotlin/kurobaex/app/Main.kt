@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -16,21 +17,28 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kurobaex.core.ProxyConfig
 import kurobaex.core.Themes
 import java.awt.GraphicsEnvironment
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.logging.FileHandler
 import java.util.logging.Logger
 import java.util.logging.SimpleFormatter
@@ -68,6 +76,14 @@ fun main(args: Array<String>) {
     // Used by the build service to check that the program starts and can open its database.
     val smokeTest = "--smoke-test" in args
     val directory = dataDirectory()
+    // Two copies would overwrite each other's bookmarks, so a second start only brings back the first.
+    val showRequest = File(directory, "show-window")
+    val lock = RandomAccessFile(File(directory, "app.lock"), "rw").channel.tryLock()
+    if (lock == null) {
+        showRequest.createNewFile()
+        return
+    }
+    showRequest.delete()
     val log = setUpLogging(directory)
     val database = AppDatabase.open(File(directory, "kurobaex.db"))
     val dao = database.settings()
@@ -78,6 +94,9 @@ fun main(args: Array<String>) {
         database.places().removeOlderThan(System.currentTimeMillis() - 60L * 24 * 60 * 60 * 1000)
         database.places().all()
     }
+    val savedBookmarks = if (smokeTest) emptyList() else runBlocking { database.bookmarks().all() }
+    val savedGroups = if (smokeTest) emptyList() else runBlocking { database.bookmarks().groups() }
+    val savedPosts = if (smokeTest) emptyList() else runBlocking { database.bookmarks().posts() }
     val savedTheme = saved["theme"]
     val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
@@ -102,7 +121,9 @@ fun main(args: Array<String>) {
         val browser = remember {
             val options = Options(saved, ::save)
             val history = History(database.history(), scope, options, savedHistory)
-            Browser(scope, directory, options, history, Places(database.places(), scope, savedPlaces), ::save) { proxy }.also {
+            val places = Places(database.places(), scope, savedPlaces)
+            val bookmarks = Bookmarks(database.bookmarks(), scope, options, savedBookmarks, savedGroups, savedPosts)
+            Browser(scope, directory, options, history, places, bookmarks, ::save) { proxy }.also {
                 it.loadBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
@@ -111,14 +132,60 @@ fun main(args: Array<String>) {
 
         LaunchedEffect(Unit) { browser.keepFresh { section != Section.SETTINGS && !windowState.isMinimized } }
 
+        var hidden by remember { mutableStateOf(false) }
+
+        fun showWindow() {
+            hidden = false
+            windowState.isMinimized = false
+        }
+
+        fun close() {
+            if (browser.options.stayInTray.on) hidden = true else exitApplication()
+        }
+
+        LaunchedEffect(Unit) { browser.watchBookmarks { hidden || windowState.isMinimized } }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(700)
+                if (withContext(Dispatchers.IO) { showRequest.delete() }) showWindow()
+            }
+        }
+
+        val appIcon = remember { BitmapPainter(Options::class.java.classLoader.getResourceAsStream("icon.png")!!.use(::loadImageBitmap)) }
+        val tray = rememberTrayState()
+        var clicked by remember { mutableStateOf<BookmarkEntity?>(null) }
+        val options = browser.options
+        if (options.stayInTray.on || options.notifyReplies.on || options.notifyPosts.on || options.notifyLastPage.on) {
+            Tray(
+                appIcon, tray, tooltip = "KurobaEx Desktop",
+                onAction = {
+                    showWindow()
+                    val wanted = clicked
+                    clicked = null
+                    if (wanted != null) browser.openBookmark(wanted)
+                },
+            ) {
+                Item("Open", onClick = ::showWindow)
+                Item("Exit", onClick = ::exitApplication)
+            }
+        }
+        LaunchedEffect(Unit) {
+            browser.notify = { title, text, open ->
+                clicked = open
+                tray.sendNotification(Notification(title, text))
+            }
+        }
+
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
             scope.launch { dao.put(SettingEntity("theme", theme.name)) }
         }
 
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = ::close,
             title = "KurobaEx Desktop",
+            icon = appIcon,
+            visible = !hidden,
             state = windowState,
             onPreviewKeyEvent = { event ->
                 val popups = browser.activeTab?.popups
@@ -158,6 +225,7 @@ fun main(args: Array<String>) {
                             }
                             Key.T -> toggleTheme()
                             Key.B -> drawerOpen = !drawerOpen
+                            Key.D -> browser.activeTab?.let(browser::toggleBookmark)
                             Key.Comma -> section = if (section == Section.SETTINGS) Section.BROWSE else Section.SETTINGS
                             Key.Equals, Key.Plus, Key.NumPadAdd -> zoom.value += 10
                             Key.Minus, Key.NumPadSubtract -> zoom.value -= 10
@@ -180,7 +248,7 @@ fun main(args: Array<String>) {
                         onMaximize = {
                             windowState.placement = if (maximized) WindowPlacement.Floating else WindowPlacement.Maximized
                         },
-                        onClose = ::exitApplication,
+                        onClose = ::close,
                     )
                 }
             }
@@ -221,7 +289,7 @@ fun main(args: Array<String>) {
                     try {
                         val samples = File(args.first { it.startsWith("--samples=") }.substringAfter('='))
                         runSmokeTest(
-                            dao, browser, samples, { catalogView = it }, { drawerOpen = it }, window,
+                            dao, browser, samples, { catalogView = it }, { drawerOpen = it }, { section = it }, window,
                             screenshots = "--screenshots" in args,
                         )
                         println("Smoke test passed")

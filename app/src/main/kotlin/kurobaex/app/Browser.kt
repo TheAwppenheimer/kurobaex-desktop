@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kurobaex.core.ProxyConfig
 import kurobaex.core.freeFile
 import kurobaex.core.refreshWait
@@ -61,6 +63,7 @@ class Browser(
     val options: Options,
     val history: History,
     val places: Places,
+    val bookmarks: Bookmarks,
     private val save: (String, String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
@@ -312,10 +315,175 @@ class Browser(
             delay(500)
             val tab = activeTab ?: continue
             places.store(tab)
+            updateOpenBookmark(tab)
             if (!options.autoRefresh.on || !lookingAtThread() || !tab.canRefresh) continue
             if (tab.posts.loading || tab.posts.checkUrl != null || tab.posts.items.isEmpty()) continue
             if (System.currentTimeMillis() >= tab.nextRefresh) checkThread(tab)
         }
+    }
+
+    // ---- bookmarks
+
+    private var toldOpenThread: Any? = null
+
+    /** The thread on screen tells its bookmark what was read; it needs no check of its own. */
+    private fun updateOpenBookmark(tab: ThreadTab) {
+        val entry = bookmarks.find(tab.board.code, tab.number) ?: return
+        val posts = tab.posts.items
+        if (posts.isEmpty()) return
+        val state = listOf(tab, System.identityHashCode(posts), tab.lastSeen, tab.gone, entry, bookmarks.myPosts(entry.board, entry.thread))
+        if (state == toldOpenThread) return
+        val seen = maxOf(tab.lastSeen, places.find(entry.board, entry.thread)?.lastSeen ?: 0L)
+        val current = bookmarks.digest(entry, posts, seen).let {
+            if (tab.gone) it.copy(deleted = true, watching = false) else it.copy(notified = it.lastPost)
+        }
+        bookmarks.update(current)
+        toldOpenThread = state.toMutableList().also { it[4] = current }
+    }
+
+    fun toggleBookmark(tab: ThreadTab) {
+        val first = tab.posts.items.firstOrNull()
+        toggleBookmark(tab.board.code, tab.number, tab.title, first?.image?.thumbnailUrl, first)
+    }
+
+    fun toggleBookmark(board: String, thread: Long, title: String, thumbnail: String?, first: Post?) {
+        val entry = bookmarks.find(board, thread)
+        if (entry != null) {
+            deleteBookmarks(listOf(entry))
+        } else {
+            bookmarks.toggle(board, thread, title, thumbnail, first)
+            checkBookmarksNow(onlyNew = true)
+        }
+    }
+
+    fun deleteBookmarks(entries: Collection<BookmarkEntity>) {
+        bookmarks.delete(entries)
+        if (options.historyGoesWithBookmark.on) history.delete(entries.mapNotNull { history.find(it.board, it.thread) })
+    }
+
+    fun deleteHistory(entries: Collection<HistoryEntity>) {
+        history.delete(entries.filter { history.find(it.board, it.thread) != null })
+        val matching = entries.mapNotNull { bookmarks.find(it.board, it.thread) }
+        if (options.bookmarkGoesWithHistory.on) bookmarks.delete(matching)
+    }
+
+    fun openBookmark(entry: BookmarkEntity) = openThread(boardByCode(entry.board), entry.thread)
+
+    fun markRead(entries: Collection<BookmarkEntity>) {
+        for (entry in entries) {
+            places.markRead(entry.board, entry.thread, entry.lastPost)
+            bookmarks.update(entry.copy(unread = 0, unreadReplies = 0, notified = entry.lastPost))
+        }
+    }
+
+    /** Shows a message from Windows. The last part is what a click on it opens. */
+    var notify: (title: String, text: String, open: BookmarkEntity?) -> Unit = { _, _, _ -> }
+
+    private var lastRound = 0L
+    private var onlyNew = false
+    private val pageTimes = HashMap<String, Long>()
+
+    fun checkBookmarksNow(onlyNew: Boolean = false) {
+        this.onlyNew = onlyNew && lastRound != 0L
+        if (!onlyNew) pageTimes.clear()
+        wakeWatcher.trySend(Unit)
+    }
+
+    private val wakeWatcher = Channel<Unit>(Channel.CONFLATED)
+
+    /**
+     * Runs for as long as the app does. As in KurobaEx, every minute, and five seconds more for each ten
+     * bookmarks. Less often while the window is minimized or closed to the tray.
+     */
+    suspend fun watchBookmarks(inBackground: () -> Boolean) {
+        while (true) {
+            val asked = withTimeoutOrNull(500) { wakeWatcher.receive() } != null
+            if (!asked) {
+                if (!options.watchBookmarks.on) continue
+                val active = bookmarks.all.count { it.watching }
+                val seconds = if (inBackground()) options.backgroundMinutes.value * 60 else 60 + active / 10 * 5
+                if (System.currentTimeMillis() < lastRound + seconds * 1_000L) continue
+            }
+            val justNew = asked && onlyNew
+            onlyNew = false
+            checkBookmarks(justNew)
+            if (!justNew) lastRound = System.currentTimeMillis()
+        }
+    }
+
+    private suspend fun checkBookmarks(justNew: Boolean) {
+        val before = bookmarks.all
+        for (entry in before) {
+            if (!entry.watching || (justNew && entry.fetched)) continue
+            // The thread on screen refreshes itself and passes on what it finds.
+            val open = activeTab
+            if (open != null && open.board.code == entry.board && open.number == entry.thread && entry.fetched) continue
+            checkBookmark(entry)
+        }
+        if (justNew) return
+        for (board in before.filter { it.watching }.map { it.board }.distinct()) checkPages(board)
+        tellNews(before)
+    }
+
+    private suspend fun checkBookmark(old: BookmarkEntity) {
+        var changedAt = old.lastChanged
+        val result = runCatching {
+            changed(Chan4.threadUrl(old.board, old.thread), old.lastChanged.takeIf { old.fetched }, { changedAt = it }) {
+                Chan4.readThread(it, boardByCode(old.board))
+            }
+        }
+        // The bookmark may have been changed or deleted while the site was answering.
+        val entry = bookmarks.find(old.board, old.thread) ?: return
+        val posts = result.getOrNull()
+        when (val problem = result.exceptionOrNull()) {
+            null -> if (posts != null) {
+                val seen = places.find(entry.board, entry.thread)?.lastSeen ?: 0L
+                bookmarks.update(bookmarks.digest(entry, posts, seen).copy(lastChanged = changedAt))
+            } else if (entry.failed) {
+                bookmarks.update(entry.copy(failed = false))
+            }
+            is CancellationException -> throw problem
+            is PageGone -> bookmarks.update(entry.copy(deleted = true, watching = false, fetched = true))
+            else -> bookmarks.update(entry.copy(failed = true))
+        }
+    }
+
+    /** Which page each thread is on; the last one is where threads fall off the board. */
+    private suspend fun checkPages(board: String) {
+        val now = System.currentTimeMillis()
+        if (now - (pageTimes[board] ?: 0L) < 5 * 60_000L) return
+        val pages = try {
+            api(Chan4.pagesUrl(board), Chan4::readPages)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return // Only extra information; the next round tries again.
+        }
+        pageTimes[board] = now
+        for (entry in bookmarks.all.filter { it.board == board && it.watching }) {
+            bookmarks.update(entry.copy(page = pages.indexOfFirst { entry.thread in it } + 1, pages = pages.size))
+        }
+    }
+
+    private fun tellNews(before: List<BookmarkEntity>) {
+        val old = before.associateBy { it.board to it.thread }
+        // Nothing is told about a thread's first check: everything in it is new then.
+        val now = bookmarks.all.filter { old[it.board to it.thread]?.fetched == true }
+        val fresh = now.filter { it.lastPost > maxOf(it.notified, old[it.board to it.thread]!!.lastPost) && it.unread > 0 }
+        val replied = fresh.filter { it.unreadReplies > old[it.board to it.thread]!!.unreadReplies }
+        fun one(entries: List<BookmarkEntity>) = entries.singleOrNull()
+        if (options.notifyReplies.on && replied.isNotEmpty()) {
+            val text = "You have ${replied.sumOf { it.unreadReplies }} replies in ${replied.size} thread(s)"
+            notify(one(replied)?.title ?: "Bookmarks", text, one(replied))
+        } else if (options.notifyPosts.on && fresh.isNotEmpty()) {
+            val text = "${fresh.sumOf { it.unread }} new posts in ${fresh.size} thread(s)"
+            notify(one(fresh)?.title ?: "Bookmarks", text, one(fresh))
+        }
+        val falling = now.filter { it.onLastPage && !old[it.board to it.thread]!!.onLastPage }
+        if (options.notifyLastPage.on && falling.isNotEmpty()) {
+            notify(one(falling)?.title ?: "Bookmarks", "${falling.size} thread(s) hit last page", one(falling))
+        }
+        fresh.forEach { bookmarks.update(it.copy(notified = it.lastPost)) }
     }
 
     private fun saveTabs() = save(

@@ -42,6 +42,83 @@ data class PlaceEntity(
     val updated: Long,
 )
 
+@Entity(tableName = "bookmark", primaryKeys = ["board", "thread"])
+data class BookmarkEntity(
+    val board: String,
+    val thread: Long,
+    val title: String,
+    val thumbnail: String?,
+    val groupId: Long,
+    val created: Long,
+    /** The place in the custom order. */
+    val position: Long,
+    val watching: Boolean = true,
+    /** False until the first check has answered. */
+    val fetched: Boolean = false,
+    val total: Int = 0,
+    val unread: Int = 0,
+    val unreadReplies: Int = 0,
+    val lastPost: Long = 0,
+    /** Posts up to this one were already told about. */
+    val notified: Long = 0,
+    val archived: Boolean = false,
+    val closed: Boolean = false,
+    val deleted: Boolean = false,
+    val failed: Boolean = false,
+    val bumpLimit: Boolean = false,
+    val imageLimit: Boolean = false,
+    val page: Int = 0,
+    val pages: Int = 0,
+    /** The site's own "last changed" time, sent along to save it work. */
+    val lastChanged: String? = null,
+) {
+    val onLastPage get() = page in 1..<100 && page == pages && watching
+}
+
+/** [matchers] is a list of GroupMatcher, written as JSON. */
+@Entity(tableName = "bookmark_group")
+data class BookmarkGroupEntity(
+    @PrimaryKey val id: Long,
+    val name: String,
+    val expanded: Boolean,
+    val position: Int,
+    val matchers: String,
+)
+
+/** A post marked as the person's own. */
+@Entity(tableName = "saved_post", primaryKeys = ["board", "thread", "post"])
+data class SavedPostEntity(val board: String, val thread: Long, val post: Long)
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmark")
+    suspend fun all(): List<BookmarkEntity>
+
+    @Upsert
+    suspend fun put(entries: List<BookmarkEntity>)
+
+    @Query("DELETE FROM bookmark WHERE board = :board AND thread = :thread")
+    suspend fun remove(board: String, thread: Long)
+
+    @Query("SELECT * FROM bookmark_group")
+    suspend fun groups(): List<BookmarkGroupEntity>
+
+    @Upsert
+    suspend fun putGroups(groups: List<BookmarkGroupEntity>)
+
+    @Query("DELETE FROM bookmark_group WHERE id = :id")
+    suspend fun removeGroup(id: Long)
+
+    @Query("SELECT * FROM saved_post")
+    suspend fun posts(): List<SavedPostEntity>
+
+    @Upsert
+    suspend fun putPost(post: SavedPostEntity)
+
+    @Query("DELETE FROM saved_post WHERE board = :board AND thread = :thread AND post = :post")
+    suspend fun removePost(board: String, thread: Long, post: Long)
+}
+
 @Dao
 interface SettingDao {
     @Query("SELECT value FROM setting WHERE `key` = :key")
@@ -84,18 +161,26 @@ interface PlaceDao {
     suspend fun removeOlderThan(time: Long)
 }
 
-@Database(entities = [SettingEntity::class, HistoryEntity::class, PlaceEntity::class], version = 3, exportSchema = false)
+@Database(
+    entities = [
+        SettingEntity::class, HistoryEntity::class, PlaceEntity::class,
+        BookmarkEntity::class, BookmarkGroupEntity::class, SavedPostEntity::class,
+    ],
+    version = 4,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun settings(): SettingDao
     abstract fun history(): HistoryDao
     abstract fun places(): PlaceDao
+    abstract fun bookmarks(): BookmarkDao
 
     companion object {
         fun open(file: File): AppDatabase =
             Room.databaseBuilder<AppDatabase>(name = file.absolutePath)
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
-                .addMigrations(AddHistory, AddPlaces)
+                .addMigrations(AddHistory, AddPlaces, AddBookmarks)
                 .build()
     }
 }
@@ -116,6 +201,30 @@ private object AddPlaces : Migration(2, 3) {
             "CREATE TABLE IF NOT EXISTS `thread_place` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
                 "`lastSeen` INTEGER NOT NULL, `topPost` INTEGER NOT NULL, `updated` INTEGER NOT NULL, " +
                 "PRIMARY KEY(`board`, `thread`))",
+        )
+    }
+}
+
+private object AddBookmarks : Migration(3, 4) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `bookmark` (" +
+                "`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, `title` TEXT NOT NULL, `thumbnail` TEXT, `groupId`" +
+                " INTEGER NOT NULL, `created` INTEGER NOT NULL, `position` INTEGER NOT NULL, `watching` INTEGER NOT NULL, " +
+                "`fetched` INTEGER NOT NULL, `total` INTEGER NOT NULL, `unread` INTEGER NOT NULL, " +
+                "`unreadReplies` INTEGER NOT NULL, `lastPost` INTEGER NOT NULL, `notified` INTEGER NOT NULL, " +
+                "`archived` INTEGER NOT NULL, `closed` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, " +
+                "`failed` INTEGER NOT NULL, `bumpLimit` INTEGER NOT NULL, `imageLimit` INTEGER NOT NULL, " +
+                "`page` INTEGER NOT NULL, `pages` INTEGER NOT NULL, " +
+                "`lastChanged` TEXT, PRIMARY KEY(`board`, `thread`))",
+        )
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `bookmark_group` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`expanded` INTEGER NOT NULL, `position` INTEGER NOT NULL, `matchers` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        )
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_post` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
+                "`post` INTEGER NOT NULL, PRIMARY KEY(`board`, `thread`, `post`))",
         )
     }
 }

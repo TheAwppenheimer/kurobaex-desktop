@@ -1,5 +1,8 @@
 package kurobaex.app
 
+import androidx.compose.foundation.DarkDefaultContextMenuRepresentation
+import androidx.compose.foundation.LightDefaultContextMenuRepresentation
+import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -33,6 +36,7 @@ import androidx.compose.material.Text
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +79,10 @@ fun KurobaMaterial(theme: KurobaTheme, content: @Composable () -> Unit) {
     )
     // KurobaEx's default text size.
     val text = MaterialTheme.typography.run { copy(body1 = body1.copy(fontSize = 16.sp, letterSpacing = 0.sp)) }
-    MaterialTheme(colors = colors, typography = text, content = content)
+    val menus = if (theme.isLight) LightDefaultContextMenuRepresentation else DarkDefaultContextMenuRepresentation
+    MaterialTheme(colors = colors, typography = text) {
+        CompositionLocalProvider(LocalContextMenuRepresentation provides menus, content = content)
+    }
 }
 
 @Composable
@@ -103,7 +110,7 @@ fun MainScreen(
                     when (section) {
                         Section.SETTINGS ->
                             SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
-                        else -> SplitPanes(theme, section, browser, catalogView, !minimized, onCatalogView)
+                        else -> SplitPanes(theme, section, browser, catalogView, !minimized, { onSection(Section.BROWSE) }, onCatalogView)
                     }
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
@@ -125,6 +132,7 @@ private fun SplitPanes(
     browser: Browser,
     catalogView: CatalogView,
     visible: Boolean,
+    onBrowse: () -> Unit,
     onCatalogView: (CatalogView) -> Unit,
 ) {
     val split = browser.options.split
@@ -140,7 +148,7 @@ private fun SplitPanes(
         Row(Modifier.fillMaxSize()) {
             val left = Modifier.width(total * fraction)
             if (section == Section.BROWSE) CatalogPane(theme, browser, catalogView, onCatalogView, left)
-            else Placeholder(theme, "${section.title}: not built yet", left)
+            else BookmarksPane(theme, browser, onBrowse, left)
             // Drag to resize; a double-click goes back to one third. The place is remembered.
             Box(
                 Modifier.width(10.dp).fillMaxHeight()
@@ -175,13 +183,6 @@ private fun SplitPanes(
 }
 
 @Composable
-private fun Placeholder(theme: KurobaTheme, message: String, modifier: Modifier) {
-    Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
-        Text(message, color = Color(theme.textHint))
-    }
-}
-
-@Composable
 private fun SettingsPane(
     theme: KurobaTheme,
     proxy: ProxyConfig?,
@@ -210,6 +211,16 @@ private fun SettingsPane(
             OptionItem("Mark unseen posts", browser.options.markUnseen)
             OptionItem("Dim threads you have opened in the catalog", browser.options.markSeenThreads)
         }
+
+        Text("Bookmarks", color = Color(theme.accent))
+        Column {
+            OptionItem("Watch bookmarked threads for new posts", browser.options.watchBookmarks)
+            OptionItem("Notify when your posts are being replied to", browser.options.notifyReplies)
+            OptionItem("Notify about any new post in a bookmarked thread", browser.options.notifyPosts)
+            OptionItem("Notify when a bookmarked thread hits the last page", browser.options.notifyLastPage)
+            OptionItem("Keep running beside the clock when the window is closed", browser.options.stayInTray)
+        }
+        AmountSlider("Check while minimized, every", browser.options.backgroundMinutes, " min", 1)
 
         Text("Proxy (one for all sites; per-site proxies are not built yet)", color = Color(theme.accent))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -279,15 +290,15 @@ private fun SettingsPane(
 }
 
 @Composable
-private fun AmountSlider(title: String, amount: Amount) {
+private fun AmountSlider(title: String, amount: Amount, unit: String = "%", step: Int = 5) {
     // Applied on release: changing the size while dragging would move the slider away from the mouse.
     var chosen by remember(amount.value) { mutableStateOf(amount.value.toFloat()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$title: ${chosen.roundToInt()}%", Modifier.width(230.dp))
+        Text("$title: ${chosen.roundToInt()}$unit", Modifier.width(290.dp))
         Slider(
             chosen, { chosen = it }, Modifier.width(260.dp),
             valueRange = amount.range.first.toFloat()..amount.range.last.toFloat(),
-            onValueChangeFinished = { amount.value = (chosen / 5).roundToInt() * 5 },
+            onValueChangeFinished = { amount.value = (chosen / step).roundToInt() * step },
         )
     }
 }

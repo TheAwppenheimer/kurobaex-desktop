@@ -113,4 +113,10 @@ class Chan4Test {
         assertEquals(listOf(2L), merged.filter { it.deleted }.map { it.number })
         assertEquals(merged, mergePosts(merged, listOf(post(1), post(3), post(4))))
     }
+
+    @Test
+    fun readsPages() {
+        val json = """[{"page":1,"threads":[{"no":5,"replies":2},{"no":6}]},{"page":2,"threads":[{"no":7}]}]"""
+        assertEquals(listOf(listOf(5L, 6L), listOf(7L)), Chan4.readPages(json.reader()))
+    }
 }

@@ -49,6 +49,33 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val markUnseen = option("mark-unseen-posts", true)
     val markSeenThreads = option("mark-seen-threads", true)
 
+    /** On by default here; KurobaEx leaves it off to save a phone's battery. */
+    val watchBookmarks = option("watch-bookmarks", true)
+    val notifyReplies = option("notify-replies", true)
+    val notifyPosts = option("notify-new-posts", false)
+    val notifyLastPage = option("notify-last-page", false)
+    val stayInTray = option("stay-in-tray", false)
+    val backgroundMinutes = Amount("background-minutes", 5, 1..60, this)
+
+    val bookmarksGrid = option("bookmarks-grid", false)
+    val bookmarksReversed = option("bookmarks-reversed", false)
+    val inactiveToBottom = option("bookmarks-inactive-bottom", true)
+    val repliesToTop = option("bookmarks-replies-top", true)
+    private var order by mutableStateOf(BookmarkOrder.entries.firstOrNull { it.name == saved["bookmark-order"] } ?: BookmarkOrder.CUSTOM)
+    var bookmarkOrder: BookmarkOrder
+        get() = order
+        set(value) {
+            order = value
+            save("bookmark-order", value.name)
+        }
+
+    /** Moving by hand makes sense only in the plain custom order. */
+    val canShift get() = order == BookmarkOrder.CUSTOM && !bookmarksReversed.on
+
+    val drawerBookmarks = option("drawer-bookmarks", true)
+    val bookmarkGoesWithHistory = option("delete-bookmark-with-history", false)
+    val historyGoesWithBookmark = option("delete-history-with-bookmark", false)
+
     /** Everything on screen, in percent. */
     val zoom = Amount("zoom", 100, 50..200, this)
 
