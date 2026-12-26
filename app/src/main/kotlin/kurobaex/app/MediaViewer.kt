@@ -241,12 +241,13 @@ fun MediaViewer(theme: KurobaTheme, browser: Browser, state: ViewerState, inBack
             .pointerInput(state) { detectTapGestures { state.controlsVisible = !state.controlsVisible } },
     ) {
         // The files on both sides wait just outside the screen, already loaded.
-        for (index in state.index - 1..state.index + 1) {
-            val near = state.items.getOrNull(index) ?: continue
+        // Nothing may stand between this loop and key(): that would make Compose rebuild a page when its
+        // place in the loop changes, and a waiting video would start loading again.
+        for (index in (state.index - 1).coerceAtLeast(0)..(state.index + 1).coerceAtMost(state.items.lastIndex)) {
             // The position is part of the key: two posts can hold the same file.
             key(index, state.reloads[index] ?: 0) {
                 MediaContent(
-                    theme, browser, state, index, near.image, inBackground,
+                    theme, browser, state, index, state.items[index].image, inBackground,
                     Modifier.fillMaxSize().offset { IntOffset(((index - state.index) * width + drag.value).roundToInt(), 0) },
                     ::onDrag, ::endDrag,
                 )
