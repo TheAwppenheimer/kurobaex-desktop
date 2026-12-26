@@ -1,0 +1,105 @@
+package kurobaex.app
+
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kurobaex.core.ProxyConfig
+import kurobaex.core.ProxyType
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.Response
+import java.io.File
+import java.io.IOException
+
+/** Thrown when a site wants the person to pass a check in a real browser. */
+class BrowserCheckNeeded(val url: String) : IOException("This site asks for a browser check.")
+
+/** Cookies from the browser window. Kept in memory only, and gone when the app closes. */
+class SiteSession : CookieJar, Interceptor {
+    private val cookies = mutableListOf<Cookie>()
+    private val userAgents = mutableMapOf<String, String>()
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> = cookies.filter { it.matches(url) }
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = cookies.forEach(::put)
+
+    private fun put(cookie: Cookie) {
+        cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+        cookies.add(cookie)
+    }
+
+    // A site ties a passed check to the browser that passed it, so that site gets the same browser name.
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val agent = synchronized(this) {
+            userAgents.entries.firstOrNull { (domain, _) ->
+                request.url.host == domain || request.url.host.endsWith(".$domain")
+            }?.value
+        }
+        return chain.proceed(if (agent == null) request else request.newBuilder().header("User-Agent", agent).build())
+    }
+
+    @Synchronized
+    fun add(userAgent: String, received: List<Cookie>) {
+        received.forEach { cookie ->
+            put(cookie)
+            userAgents[cookie.domain] = userAgent
+        }
+    }
+}
+
+/** Cloudflare marks its check pages with this header. */
+fun Response.needsBrowserCheck() = header("cf-mitigated") == "challenge"
+
+/**
+ * Opens the browser window and waits for the person.
+ * Returns how many cookies came back, or null if they closed the window.
+ */
+suspend fun runBrowserCheck(
+    url: String,
+    waitForCookie: String?,
+    proxy: ProxyConfig?,
+    profile: File,
+    session: SiteSession,
+): Int? {
+    val program = resourceFile("browser/KurobaBrowser.exe")
+    if (!program.exists()) throw IOException("The browser window is missing from this build.")
+    val proxyText = proxy?.let { (if (it.type == ProxyType.SOCKS) "socks5" else "http") + "://${it.host}:${it.port}" }
+
+    return withContext(Dispatchers.IO) {
+        val process = ProcessBuilder(
+            program.absolutePath, url, profile.absolutePath, waitForCookie ?: "-", proxyText ?: "-",
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        try {
+            val output = runInterruptible { process.inputStream.readBytes().toString(Charsets.UTF_8) }
+            val code = runInterruptible { process.waitFor() }
+            if (code == 3) return@withContext null
+            if (output.isBlank()) throw IOException("The browser window stopped unexpectedly ($code).")
+            val root = JsonParser.parseString(output).asJsonObject
+            root.get("error")?.let { throw IOException(it.asString) }
+            val cookies = root.getAsJsonArray("cookies").map { it.asJsonObject }.mapNotNull { item ->
+                runCatching {
+                    val domain = item.get("domain").asString
+                    Cookie.Builder()
+                        .name(item.get("name").asString)
+                        .value(item.get("value").asString)
+                        .path(item.get("path").asString)
+                        .apply {
+                            if (domain.startsWith(".")) domain(domain.drop(1)) else hostOnlyDomain(domain)
+                            if (item.get("secure").asBoolean) secure()
+                        }
+                        .build()
+                }.getOrNull()
+            }
+            session.add(root.get("userAgent").asString, cookies)
+            cookies.size
+        } finally {
+            process.destroy()
+        }
+    }
+}

@@ -12,10 +12,11 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
-fun httpClient(proxy: ProxyConfig?): OkHttpClient {
+fun httpClient(proxy: ProxyConfig?, session: SiteSession? = null): OkHttpClient {
     val builder = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+    if (session != null) builder.cookieJar(session).addInterceptor(session)
     if (proxy != null) {
         val type = if (proxy.type == ProxyType.SOCKS) Proxy.Type.SOCKS else Proxy.Type.HTTP
         builder.proxy(Proxy(type, InetSocketAddress.createUnresolved(proxy.host, proxy.port)))

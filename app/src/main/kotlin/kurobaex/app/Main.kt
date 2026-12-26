@@ -2,6 +2,7 @@ package kurobaex.app
 
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,6 +24,7 @@ import java.io.File
 import java.util.logging.FileHandler
 import java.util.logging.Logger
 import java.util.logging.SimpleFormatter
+import kotlin.system.exitProcess
 
 private fun dataDirectory(): File {
     // Portable mode: a file named portable.txt beside the .exe keeps all data in that folder.
@@ -63,7 +65,7 @@ fun main(args: Array<String>) {
         var drawerOpen by remember { mutableStateOf(true) }
         val scope = rememberCoroutineScope()
 
-        val browser = remember { Browser(scope) { proxy }.also { it.loadBoards() } }
+        val browser = remember { Browser(scope, directory) { proxy }.also { it.loadBoards() } }
 
         fun toggleTheme() {
             theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
@@ -108,13 +110,23 @@ fun main(args: Array<String>) {
 
             if (smokeTest) {
                 LaunchedEffect(Unit) {
-                    delay(5_000)
-                    dao.put(SettingEntity("smoke-test", "ok"))
-                    check(dao.get("smoke-test") == "ok") { "Database round trip failed" }
-                    println("Smoke test passed")
-                    exitApplication()
+                    delay(3_000)
+                    try {
+                        val samples = File(args.first { it.startsWith("--samples=") }.substringAfter('='))
+                        runSmokeTest(dao, browser, samples, screenshots = "--screenshots" in args)
+                        println("Smoke test passed")
+                        exitProcess(0)
+                    } catch (error: Throwable) {
+                        println("Smoke test failed: ${error.stackTraceToString()}")
+                        log.severe("Smoke test failed: ${error.stackTraceToString()}")
+                        exitProcess(1)
+                    }
                 }
             }
+        }
+
+        browser.viewer?.let { viewer ->
+            key(viewer) { MediaViewerWindow(theme, browser, viewer) { browser.viewer = null } }
         }
     }
 }

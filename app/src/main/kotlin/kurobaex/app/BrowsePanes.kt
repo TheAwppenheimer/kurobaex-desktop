@@ -68,7 +68,7 @@ fun CatalogPane(theme: KurobaTheme, browser: Browser, modifier: Modifier) {
             val wanted = browser.boards.items.filter {
                 it.code.contains(search.trim(), true) || it.title.contains(search.trim(), true)
             }
-            Content(theme, browser.boards, browser::loadBoards) {
+            Content(theme, browser, browser.boards, browser::loadBoards) {
                 ScrollingList(wanted) { item ->
                     Text(
                         "/${item.code}/  ${item.title}" + if (item.workSafe) "" else "  (NSFW)",
@@ -78,10 +78,10 @@ fun CatalogPane(theme: KurobaTheme, browser: Browser, modifier: Modifier) {
             }
         } else {
             PaneBar(theme, "/${board.code}/  ${board.title}", "Back to boards", browser::closeBoard)
-            Content(theme, browser.catalog, { browser.openBoard(board) }) {
+            Content(theme, browser, browser.catalog, { browser.openBoard(board) }) {
                 key(board.code) {
                     ScrollingList(browser.catalog.items) { post ->
-                        PostRow(theme, browser, post, inCatalog = true) { browser.openThread(post.number) }
+                        PostRow(theme, browser, post, browser.catalog.items, inCatalog = true) { browser.openThread(post.number) }
                     }
                 }
             }
@@ -100,10 +100,10 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, modifier: Modifier) {
             }
         } else {
             PaneBar(theme, "Thread No.$number", null) {}
-            Content(theme, browser.posts, browser::reloadThread) {
+            Content(theme, browser, browser.posts, browser::reloadThread) {
                 key(number) {
                     ScrollingList(browser.posts.items) { post ->
-                        SelectionContainer { PostRow(theme, browser, post, inCatalog = false, onClick = null) }
+                        SelectionContainer { PostRow(theme, browser, post, browser.posts.items, inCatalog = false, onClick = null) }
                     }
                 }
             }
@@ -123,11 +123,23 @@ private fun PaneBar(theme: KurobaTheme, title: String, action: String?, onAction
 }
 
 @Composable
-private fun <T> Content(theme: KurobaTheme, state: Loadable<T>, retry: () -> Unit, list: @Composable () -> Unit) {
+private fun <T> Content(
+    theme: KurobaTheme,
+    browser: Browser,
+    state: Loadable<T>,
+    retry: () -> Unit,
+    list: @Composable () -> Unit,
+) {
     state.error?.let {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Could not load: $it", Modifier.weight(1f), color = Color(theme.error))
+            state.checkUrl?.let { url ->
+                TextButton(onClick = { browser.passCheck(url, retry) }) { Text("Open browser check") }
+            }
             TextButton(onClick = retry) { Text("Retry") }
+        }
+        browser.checkMessage?.let { message ->
+            Text(message, Modifier.padding(8.dp), color = Color(theme.error))
         }
     }
     if (state.loading) {
@@ -157,13 +169,26 @@ private fun <T> ScrollingList(items: List<T>, row: @Composable (T) -> Unit) {
 }
 
 @Composable
-private fun PostRow(theme: KurobaTheme, browser: Browser, post: Post, inCatalog: Boolean, onClick: (() -> Unit)?) {
+private fun PostRow(
+    theme: KurobaTheme,
+    browser: Browser,
+    post: Post,
+    all: List<Post>,
+    inCatalog: Boolean,
+    onClick: (() -> Unit)?,
+) {
     val base = Modifier.fillMaxWidth()
     Row(
         (if (onClick != null) base.clickable(onClick = onClick) else base).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        post.image?.let { Thumbnail(browser, it.thumbnailUrl) }
+        post.image?.let { image ->
+            Thumbnail(browser, image.thumbnailUrl) {
+                val images = all.mapNotNull { it.image }
+                // Compared by identity, because two posts can hold the same file.
+                browser.viewer = ViewerState(images, images.indexOfFirst { it === image }.coerceAtLeast(0))
+            }
+        }
         Column(Modifier.weight(1f)) {
             post.subject?.let { Text(it, color = Color(theme.accent), fontWeight = FontWeight.Bold) }
             val details = buildString {
@@ -182,12 +207,12 @@ private fun PostRow(theme: KurobaTheme, browser: Browser, post: Post, inCatalog:
 }
 
 @Composable
-private fun Thumbnail(browser: Browser, url: String) {
+private fun Thumbnail(browser: Browser, url: String, onClick: () -> Unit) {
     val bitmap by produceState<ImageBitmap?>(null, url) {
         value = null
         value = browser.thumbnail(url)
     }
-    Box(Modifier.size(100.dp)) {
+    Box(Modifier.size(100.dp).clickable(onClick = onClick)) {
         bitmap?.let { Image(it, contentDescription = "Thumbnail", modifier = Modifier.fillMaxSize()) }
     }
 }

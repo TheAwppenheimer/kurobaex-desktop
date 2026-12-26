@@ -19,8 +19,12 @@ jobs:
           gradle-version: "8.14.3"
       - name: Run tests
         run: gradle test
-      - name: Check that the app starts
-        run: gradle :app:run --args=--smoke-test
+      - name: Prepare the video library and browser window
+        shell: pwsh
+        run: ./scripts/windows-parts.ps1
+      - name: Check that the app starts and its parts work
+        shell: pwsh
+        run: gradle :app:run "--args=--smoke-test --screenshots --samples=$env:GITHUB_WORKSPACE\ci"
       - name: Build installers
         run: gradle :app:packageMsi :app:packageExe
       - name: Build the portable version
@@ -36,9 +40,9 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item -Recurse "portable/KurobaEx Desktop" check
-          $run = Start-Process "check/KurobaEx Desktop/KurobaEx Desktop.exe" -ArgumentList "--smoke-test" -PassThru
-          if (-not $run.WaitForExit(120000)) { $run.Kill(); throw "The app did not close" }
-          if ($run.ExitCode -ne 0) { throw "Exit code $($run.ExitCode)" }
+          $run = Start-Process "check/KurobaEx Desktop/KurobaEx Desktop.exe" -ArgumentList "--smoke-test", "--samples=$env:GITHUB_WORKSPACE\ci" -PassThru
+          if (-not $run.WaitForExit(180000)) { $run.Kill(); throw "The app did not close" }
+          if ($run.ExitCode -ne 0) { Get-Content "check/KurobaEx Desktop/data/logs/app.log"; throw "Exit code $($run.ExitCode)" }
           if (-not (Test-Path "check/KurobaEx Desktop/data/kurobaex.db")) { throw "No database in the data folder" }
           Write-Host "Portable check passed"
       - uses: actions/upload-artifact@v4

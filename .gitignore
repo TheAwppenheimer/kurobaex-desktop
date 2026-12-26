@@ -1,6 +1,9 @@
 .gradle/
 .kotlin/
 build/
+bin/
+obj/
+app/resources/
 *.db
 *.log
 .idea/

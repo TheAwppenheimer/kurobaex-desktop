@@ -47,16 +47,7 @@ enum class Section(val title: String) {
 }
 
 @Composable
-fun MainScreen(
-    theme: KurobaTheme,
-    section: Section,
-    drawerOpen: Boolean,
-    proxy: ProxyConfig?,
-    browser: Browser,
-    onSection: (Section) -> Unit,
-    onToggleTheme: () -> Unit,
-    onProxy: (ProxyConfig?) -> Unit,
-) {
+fun KurobaMaterial(theme: KurobaTheme, content: @Composable () -> Unit) {
     val base = if (theme.isLight) lightColors() else darkColors()
     val colors = base.copy(
         primary = Color(theme.accent),
@@ -68,13 +59,26 @@ fun MainScreen(
         onBackground = Color(theme.textPrimary),
         onSurface = Color(theme.textPrimary),
     )
+    MaterialTheme(colors = colors, content = content)
+}
 
-    MaterialTheme(colors = colors) {
+@Composable
+fun MainScreen(
+    theme: KurobaTheme,
+    section: Section,
+    drawerOpen: Boolean,
+    proxy: ProxyConfig?,
+    browser: Browser,
+    onSection: (Section) -> Unit,
+    onToggleTheme: () -> Unit,
+    onProxy: (ProxyConfig?) -> Unit,
+) {
+    KurobaMaterial(theme) {
         Surface(Modifier.fillMaxSize()) {
             Row {
                 if (drawerOpen) SideDrawer(theme, section, onSection)
                 if (section == Section.SETTINGS) {
-                    SettingsPane(theme, proxy, onToggleTheme, onProxy)
+                    SettingsPane(theme, proxy, browser, onToggleTheme, onProxy)
                 } else {
                     SplitPanes(theme, section, browser)
                 }
@@ -135,6 +139,7 @@ private fun Placeholder(theme: KurobaTheme, message: String, modifier: Modifier)
 private fun SettingsPane(
     theme: KurobaTheme,
     proxy: ProxyConfig?,
+    browser: Browser,
     onToggleTheme: () -> Unit,
     onProxy: (ProxyConfig?) -> Unit,
 ) {
@@ -191,6 +196,25 @@ private fun SettingsPane(
                 testing = false
             }
         }) { Text("Test connection") }
+
+        Text("Browser window for security checks (trial)", color = Color(theme.accent))
+        Button(enabled = !testing, onClick = {
+            testing = true
+            status = "Waiting for the browser window. Click Done in it when the page has loaded."
+            scope.launch {
+                status = try {
+                    when (val count = browser.browserCheck("https://boards.4chan.org/g/", null)) {
+                        null -> "The browser window was closed without clicking Done."
+                        else -> "The browser window works. The app received $count cookies."
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    "The browser window failed: ${error.message}"
+                }
+                testing = false
+            }
+        }) { Text("Try the browser window") }
 
         Box(Modifier.height(8.dp))
         Text(status)

@@ -21,15 +21,31 @@ import kurobaex.sites.Board
 import kurobaex.sites.Chan4
 import kurobaex.sites.Post
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 import java.io.Reader
 
 /** A piece of the screen that loads something from the network. */
-class Loadable<T>(val items: List<T> = emptyList(), val loading: Boolean = false, val error: String? = null)
+class Loadable<T>(
+    val items: List<T> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    /** Set when the site wants a browser check at this address. */
+    val checkUrl: String? = null,
+)
 
 private const val MAX_CACHED_THUMBNAILS = 400
 
-class Browser(private val scope: CoroutineScope, private val proxy: () -> ProxyConfig?) {
+class Browser(
+    private val scope: CoroutineScope,
+    private val dataFolder: File,
+    private val proxy: () -> ProxyConfig?,
+) {
+    val session = SiteSession()
+    private val media = MediaCache(File(dataFolder, "media-cache"))
+
+    var viewer by mutableStateOf<ViewerState?>(null)
+
     var boards by mutableStateOf(Loadable<Board>())
         private set
     var board by mutableStateOf<Board?>(null)
@@ -46,7 +62,7 @@ class Browser(private val scope: CoroutineScope, private val proxy: () -> ProxyC
     private var threadJob: Job? = null
 
     private var clientProxy: ProxyConfig? = null
-    private var client = httpClient(null)
+    private var client = httpClient(null, session)
 
     // 4chan asks programs to make no more than one API request per second.
     private val apiTurn = Mutex()
@@ -58,22 +74,23 @@ class Browser(private val scope: CoroutineScope, private val proxy: () -> ProxyC
             size > MAX_CACHED_THUMBNAILS
     }
 
-    private fun currentClient() = proxy().let { wanted ->
+    fun client() = proxy().let { wanted ->
         if (wanted != clientProxy) {
             clientProxy = wanted
-            client = httpClient(wanted)
+            client = httpClient(wanted, session)
         }
         client
     }
 
     private suspend fun <T> api(url: String, read: (Reader) -> T): T {
-        val http = currentClient()
+        val http = client()
         apiTurn.withLock {
             delay(lastApiRequest + 1_000 - System.currentTimeMillis())
             lastApiRequest = System.currentTimeMillis()
         }
         return withContext(Dispatchers.IO) {
             http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (response.needsBrowserCheck()) throw BrowserCheckNeeded(url)
                 if (response.code == 404) throw IOException("Not found. The thread may have been deleted.")
                 if (!response.isSuccessful) throw IOException("Server answered ${response.code}")
                 read(response.body.charStream())
@@ -89,7 +106,13 @@ class Browser(private val scope: CoroutineScope, private val proxy: () -> ProxyC
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                publish(Loadable(previous, error = error.message ?: error.javaClass.simpleName))
+                publish(
+                    Loadable(
+                        previous,
+                        error = error.message ?: error.javaClass.simpleName,
+                        checkUrl = (error as? BrowserCheckNeeded)?.url,
+                    ),
+                )
             }
         }
     }
@@ -144,9 +167,33 @@ class Browser(private val scope: CoroutineScope, private val proxy: () -> ProxyC
         reloadThread()
     }
 
+    suspend fun mediaFile(url: String): File {
+        val http = client()
+        return withContext(Dispatchers.IO) { media.get(http, url) }
+    }
+
+    /** Opens the browser window. The person passes the check there, then the page is loaded again. */
+    fun passCheck(url: String, retry: () -> Unit) {
+        scope.launch {
+            try {
+                if (browserCheck(url, "cf_clearance") != null) retry()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                checkMessage = error.message
+            }
+        }
+    }
+
+    /** Why the browser window failed, if it did. */
+    var checkMessage by mutableStateOf<String?>(null)
+
+    suspend fun browserCheck(url: String, waitForCookie: String?): Int? =
+        runBrowserCheck(url, waitForCookie, proxy(), File(dataFolder, "browser-profile"), session)
+
     suspend fun thumbnail(url: String): ImageBitmap? {
         thumbnails[url]?.let { return it }
-        val http = currentClient()
+        val http = client()
         return thumbnailSlots.withPermit {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
