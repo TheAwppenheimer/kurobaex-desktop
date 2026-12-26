@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.KeyShortcut
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
@@ -25,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kurobaex.core.ProxyConfig
 import kurobaex.core.Themes
+import java.awt.GraphicsEnvironment
 import java.io.File
 import java.util.logging.FileHandler
 import java.util.logging.Logger
@@ -52,6 +55,12 @@ private fun setUpLogging(directory: File): Logger {
         logger.severe("Crash on ${thread.name}: ${error.stackTraceToString()}")
     }
     return logger
+}
+
+/** 1200 x 800, or smaller when the screen without the taskbar has less room. */
+private fun startSize(): DpSize {
+    val room = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    return DpSize(minOf(1200, room.width).dp, minOf(800, room.height).dp)
 }
 
 fun main(args: Array<String>) {
@@ -99,7 +108,7 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = ::exitApplication,
             title = "KurobaEx Desktop",
-            state = rememberWindowState(size = DpSize(1200.dp, 800.dp)),
+            state = rememberWindowState(size = startSize(), position = WindowPosition(Alignment.Center)),
             onPreviewKeyEvent = { event ->
                 val popups = browser.activeTab?.popups
                 when {

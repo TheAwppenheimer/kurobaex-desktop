@@ -5,7 +5,8 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Feature | Status |
 | --- | --- |
 | Dark and light built-in themes | 2: main colors only, not yet tried by a person |
-| 4chan board list, catalog, thread, thumbnails | 2: works on the user's PC; list layout only, no quote popups or tabs |
+| 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works; no auto refresh, unseen marks or sorting |
+| Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
 | Split layout with resizable panes | 2: empty panes, not yet tried by a person |
@@ -20,7 +21,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Search (thread, catalog, global), composite catalogs, board archive, open by link | 3 |
 | Bookmarks, notifications, groups with automatic grouping | 3 |
 | Filters, filter watcher, hidden/removed/saved posts, last-page warnings | 3 |
-| Media viewer, mpv | 2: images with zoom, WebM, MP4 and GIF; no saving, preloading or settings; not yet tried by a person |
+| Media viewer, mpv | 2: opens over the app; image zoom; WebM, MP4 and GIF with seek, pause, mute and volume; no saving, preloading or settings |
 | Albums, sound posts (play and create) | 3 |
 | Browser window for security checks | 2: tested with a test page only, not a real Cloudflare check |
 | Download queue, retry, duplicates; thread downloader and export (HTML, JSON, media) | 3 |

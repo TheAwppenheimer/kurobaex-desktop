@@ -11,7 +11,9 @@ An unofficial Windows 10/11 port of [KurobaEx](https://github.com/K1rakishou/Kur
 - A settings database and a log file in `%LOCALAPPDATA%\KurobaExDesktop`
 
 ## Shortcuts
-F5 refresh, Ctrl+, settings, Ctrl+B side panel, Ctrl+T theme.
+F5 refresh, Ctrl+W close tab, Ctrl+Tab next tab, Ctrl+, settings, Ctrl+B side panel, Ctrl+T theme.
+
+In the media viewer: Left/Right previous or next file, Space pause, M sound, Up/Down volume, Shift+Left/Right skip 5 seconds, Esc close.
 
 ## Portable version
 Unzip the portable download and run `KurobaEx Desktop.exe`. Settings and logs are kept in its `data` folder.

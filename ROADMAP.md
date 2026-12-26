@@ -3,15 +3,15 @@
 | Milestone | State |
 | --- | --- |
 | 1 Research and architecture | Approved 26 Dec 2026 |
-| 2 Foundation | In progress |
-| 3 Browsing | Waiting |
+| 2 Foundation | Done 26 Dec 2026 |
+| 3 Browsing | In progress |
 | 4 Media | Waiting |
 | 5 User features | Waiting |
 | 6 Posting | Waiting |
 | 7 Advanced | Waiting |
 | 8 Release | Waiting |
 
-## Left in milestone 2
+## Milestone 2
 - [x] First successful build and start on Windows (build server)
 - [x] Connection test works on the user's PC (26 Dec 2026)
 - [x] Themes, side panel, portable use, boards, threads and thumbnails work on that PC
@@ -19,5 +19,10 @@
 - [x] Trial: reuse one KurobaEx site engine (4chan reading; data models simplified)
 - [x] Trial: mpv video inside the window (build server)
 - [x] Trial: browser window for security checks (build server, with a test page)
-- [ ] Try video and the browser window on the user's PC
-- [ ] User approves the video and browser choices
+- [x] Tried on the user's PC. Video had no sound or controls; fixed afterwards
+- [x] User approves the video and browser choices
+
+## Milestone 3
+- [x] Tabs, quote popups, links, three catalog layouts (4chan)
+- [ ] History, auto refresh, unseen marks, catalog sorting and search
+- [ ] Then one site per engine family, then the rest

@@ -10,3 +10,5 @@
 - Adapted the 4chan reader into the `sites` module with simplified data models; added board list, catalog, thread and thumbnails.
 - User confirmed boards, threads and thumbnails load on their PC.
 - Trials passed on the build server: image and video in a viewer window (screenshots checked), and the browser window returning a cookie from a test page. No real Cloudflare check has been tried.
+- User approved mpv and WebView2, and reported: no video sound, no controls, and a separate window unlike the original. Cause: an embedded mpv gets no input. The viewer now opens over the app with its own controls; the build presses real keys to check them. The build server has no speakers, so sound itself needs a person.
+- Milestone 3 started: tabs, quote popups, links, catalog layouts.
