@@ -1,6 +1,7 @@
 // Extras for posts: titles of links, "Third Eye", the thread map beside the scrollbar, and combined catalogs. From KurobaEx. GPLv3.
 package kurobaex.app
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column

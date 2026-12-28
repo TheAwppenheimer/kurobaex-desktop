@@ -1,6 +1,7 @@
 // Themes: one dark and one light, each of which can be changed, as in KurobaEx. GPLv3.
 package kurobaex.app
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable

@@ -1,5 +1,6 @@
 package kurobaex.app
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState

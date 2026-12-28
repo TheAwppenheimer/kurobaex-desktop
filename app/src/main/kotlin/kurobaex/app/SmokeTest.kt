@@ -1,5 +1,6 @@
 package kurobaex.app
 
+import kotlinx.coroutines.flow.first
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException

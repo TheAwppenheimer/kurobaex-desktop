@@ -1,5 +1,7 @@
 package kurobaex.app
 
+import androidx.compose.foundation.layout.width
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.border
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
