@@ -60,7 +60,7 @@ class DownloadsTest {
         val asked = queue.add(listOf(file("new")), Duplicates.ASK).single()
         wait { queue.resolving }
         assertEquals("old", old.readText())
-        assertEquals(Saving.DUPLICATE.name, dao.kept.values.single().state)
+        wait { dao.kept.values.single().state == Saving.DUPLICATE.name } // Written a moment later.
         queue.resolve(mapOf(asked to Duplicates.OVERWRITE))
         wait { asked.state == Saving.DONE }
         assertEquals("new", old.readText())
