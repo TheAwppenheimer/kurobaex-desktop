@@ -131,7 +131,7 @@ class FoolFuuka(address: String, nickname: String, boards: String, search: Strin
         return PostImage(
             name.substringBeforeLast('.'), extensionOf(if (file == thumbnail) file else stored),
             if (spoiler) SPOILER_PICTURE else thumbnail ?: file, file, spoiler,
-            media.number("media_size"), media.number("media_w").toInt(), media.number("media_h").toInt(),
+            media.number("media_size"), media.number("media_w").toInt(), media.number("media_h").toInt(), hexHash(media.text("media_hash")),
         )
     }
 

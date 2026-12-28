@@ -34,7 +34,9 @@ import kurobaex.sites.Board
 import kurobaex.sites.BoardLink
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
+import kurobaex.sites.FilterPart
 import kurobaex.sites.LinkTarget
+import kurobaex.sites.PostFilter
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
@@ -102,7 +104,7 @@ class Browser(
     private val proxy: () -> ProxyConfig?,
 ) {
     val session = SiteSession()
-    private val media = MediaCache(File(dataFolder, "media-cache"))
+    private val media = MediaCache(File(dataFolder, "media-cache")) { options.cacheMegabytes.value * 1024L * 1024 }
 
     private val sound = SoundState(options)
     var viewer by mutableStateOf<ViewerState?>(null)
@@ -110,6 +112,17 @@ class Browser(
     /** [tab] is the thread the files belong to, or null when they come from a catalog. */
     fun showMedia(items: List<MediaItem>, start: Int, tab: ThreadTab?) {
         viewer = ViewerState(items, start, tab, sound)
+    }
+
+    val filters = Filters(options)
+    var showFilters by mutableStateOf(false)
+
+    /** A filter to start editing with, made from a post. */
+    var newFilter by mutableStateOf<PostFilter?>(null)
+
+    fun filterBy(part: FilterPart, text: String) {
+        newFilter = PostFilter("\"$text\"", setOf(part))
+        showFilters = true
     }
 
     val sites = SiteList(options, save)
@@ -427,7 +440,16 @@ class Browser(
 
     /** [tab] is null for a thread in the catalog. */
     fun isHidden(board: Board, tab: ThreadTab?, post: Post): Boolean =
-        if (tab != null) post.number in tab.hidden else hides.ofThread(board.key, post.number) != null
+        if (tab != null) post.number in tab.hidden else threadHide(board, post) != null
+
+    /** Whether a thread of the catalog is hidden, by hand or by a filter. */
+    fun threadHide(board: Board, post: Post): PostHide? =
+        (hides.ofThread(board.key, post.number) ?: filters.judge(board.key, post, isFirst = true, isMine = false).hide)?.takeIf { !it.restored }
+
+    fun restoreThread(board: Board, post: Post) {
+        hides.remove(board.key, post.number, post.number)
+        if (threadHide(board, post) != null) hides.put(board.key, post.number, post.number, PostHide(true, false, restored = true))
+    }
 
     fun restore(tab: ThreadTab, post: Long) {
         val chain = hides.of(tab.board.key, tab.number)[post]?.withReplies ?: false
@@ -497,7 +519,7 @@ class Browser(
     /** Opens a thread in its own tab, or switches to the tab that already has it. */
     fun openThread(owner: Board, number: Long, post: Long? = null) {
         val tab = tabs.firstOrNull { it.board.key == owner.key && it.number == number }
-            ?: ThreadTab(owner, number, "No.$number", places.find(owner.key, number), hides).also { tabs.add(it) }
+            ?: ThreadTab(owner, number, "No.$number", places.find(owner.key, number), hides, filters, bookmarks::myPosts).also { tabs.add(it) }
         history.visited(owner.key, number, tab.title)
         tab.popups.clear()
         if (post != null) tab.goTo = post
@@ -689,6 +711,46 @@ class Browser(
         }
     }
 
+    /** Threads the filter watcher has dealt with, so a bookmark that was deleted does not come back. */
+    private val handled = LinkedHashSet(options.saved["filter-watch-handled"].orEmpty().split(' ').filter { it.isNotEmpty() })
+    private var lastFilterRound = 0L
+
+    /** Looks through the catalogs of the boards that watch filters name. Runs for as long as the app does. */
+    suspend fun watchFilters() {
+        while (true) {
+            delay(5_000)
+            val boards = filters.set().watched
+            if (!options.watchFilters.on || boards.isEmpty()) continue
+            if (System.currentTimeMillis() < lastFilterRound + options.filterMinutes.value * 60_000L) continue
+            lastFilterRound = System.currentTimeMillis()
+            checkWatchFilters()
+        }
+    }
+
+    suspend fun checkWatchFilters() {
+        val told = mutableListOf<BookmarkEntity>()
+        for (key in filters.set().watched) {
+            val board = boardByCode(key)
+            val threads = try {
+                api(board.chan.catalogUrl(board.code, 1), board.chan.catalogIsPage) { board.chan.readCatalog(it, board) }.threads
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                continue // The next round tries again.
+            }
+            for (thread in threads) {
+                val filter = filters.set().watches(key, thread) ?: continue
+                if (!handled.add("$key/${thread.number}") || bookmarks.find(key, thread.number) != null) continue
+                bookmarks.toggle(key, thread.number, threadTitle(thread), thread.image?.thumbnailUrl, thread)
+                if (filter.notify) bookmarks.find(key, thread.number)?.let(told::add)
+            }
+        }
+        while (handled.size > 2_000) handled.remove(handled.first())
+        save("filter-watch-handled", handled.joinToString(" "))
+        checkBookmarksNow(onlyNew = true)
+        if (told.isNotEmpty()) notify(told.singleOrNull()?.title ?: "Filters", "Bookmarked ${count(told.size, "new matched thread")}", told.singleOrNull())
+    }
+
     private suspend fun checkBookmarks(justNew: Boolean) {
         val before = bookmarks.all
         for (entry in before) {
@@ -784,7 +846,7 @@ class Browser(
         val saved = runCatching { Gson().fromJson(options.saved["tabs"], SavedTabs::class.java) }.getOrNull() ?: return
         tabs.addAll(saved.tabs.map {
             val board = it.board.repaired()
-            ThreadTab(board, it.number, it.title, places.find(board.key, it.number), hides)
+            ThreadTab(board, it.number, it.title, places.find(board.key, it.number), hides, filters, bookmarks::myPosts)
         })
         tabs.getOrNull(saved.active)?.let(::activate)
     }
@@ -904,7 +966,7 @@ class Browser(
             history.visited(board.key, 0, "${board.label} ${board.title}")
         }
         for (thread in threads) {
-            val tab = ThreadTab(boards[0], thread.number, threadTitle(thread), null, hides)
+            val tab = ThreadTab(boards[0], thread.number, threadTitle(thread), null, hides, filters, bookmarks::myPosts)
             tab.job = Job().apply { complete() }
             tab.show(Loadable(posts))
             tab.nextRefresh = Long.MAX_VALUE
@@ -934,6 +996,25 @@ class Browser(
         return runInterruptible(Dispatchers.IO) { media.getSound(http, soundAddress(url), onShare) }
     }
 
+    private val prefetching = Semaphore(2)
+
+    /** Gets a file ready before it is asked for. Stops when the post leaves the screen. */
+    suspend fun prefetch(image: PostImage) {
+        if (image.extension.lowercase() !in videoTypes + imageTypes || image.size > options.prefetchMegabytes.value * 1024L * 1024) return
+        prefetching.withPermit {
+            try {
+                mediaFile(image.imageUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Told only when the person opens the file.
+            }
+        }
+    }
+
+    suspend fun cacheSize(): Long = withContext(Dispatchers.IO) { media.size() }
+    suspend fun clearCache() = withContext(Dispatchers.IO) { media.clear() }
+
     fun forgetMedia(url: String) = media.remove(url)
 
     // ---- downloads
@@ -956,6 +1037,11 @@ class Browser(
     /** Files waiting for the person to choose how to save them. Empty: only the settings are shown. */
     var saveDialog by mutableStateOf<List<MediaItem>?>(null)
 
+    /** The picture to look up in a search engine, until one is chosen. */
+    var imageSearch by mutableStateOf<String?>(null)
+    var gestureSettings by mutableStateOf(false)
+    var buttonSettings by mutableStateOf(false)
+
     /** The thread that is about to be kept, until the question about it is answered. */
     var threadToSave by mutableStateOf<ThreadTab?>(null)
     var showSavedThreads by mutableStateOf(false)
@@ -963,12 +1049,21 @@ class Browser(
 
     /** Esc: closes the newest download dialog. Null when none is open. */
     fun closeDownloadDialog(): Boolean = when {
+        showFilters -> true.also {
+            showFilters = false
+            newFilter = null
+        }
         saveDialog != null -> true.also { saveDialog = null }
+        imageSearch != null -> true.also { imageSearch = null }
+        gestureSettings || buttonSettings -> true.also {
+            gestureSettings = false
+            buttonSettings = false
+        }
         downloads.resolving -> true.also { downloads.resolving = false }
         threadToSave != null -> true.also { threadToSave = null }
         else -> false
     }
-    val downloadDialogOpen get() = saveDialog != null || downloads.resolving || threadToSave != null
+    val downloadDialogOpen get() = showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
 
     val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
         val http = client()

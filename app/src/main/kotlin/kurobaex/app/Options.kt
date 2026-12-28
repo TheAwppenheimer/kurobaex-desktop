@@ -34,6 +34,25 @@ class Amount(private val key: String, default: Int, val range: IntRange, private
         }
 }
 
+/** One of a few values, saved as soon as it changes. */
+class Choice<T : Enum<T>>(private val key: String, default: T, val values: List<T>, private val options: Options) {
+    private var current by mutableStateOf(values.firstOrNull { it.name == options.saved[key] } ?: default)
+    var value: T
+        get() = current
+        set(new) {
+            current = new
+            options.save(key, new.name)
+        }
+}
+
+enum class PullAction(val title: String) {
+    SAVE("Download the file"), CLOSE("Close the viewer"), ALBUM("Open the album"), NOTHING("Nothing")
+}
+
+enum class ViewerButton(val title: String) {
+    GO_TO_POST("Go to post"), REPLIES("Replies"), RELOAD("Reload"), DOWNLOAD("Download")
+}
+
 /** Settings of the side panel and the viewer. The defaults are KurobaEx's. */
 class Options(val saved: Map<String, String>, val save: (String, String) -> Unit) {
     private fun option(key: String, default: Boolean) = Option(key, default, this)
@@ -56,6 +75,10 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val notifyLastPage = option("notify-last-page", false)
     val stayInTray = option("stay-in-tray", false)
     val backgroundMinutes = Amount("background-minutes", 5, 1..60, this)
+
+    /** Off as in KurobaEx. */
+    val watchFilters = option("watch-filters", false)
+    val filterMinutes = Amount("filter-watch-minutes", 60, 5..720, this)
 
     val bookmarksGrid = option("bookmarks-grid", false)
     val bookmarksReversed = option("bookmarks-reversed", false)
@@ -105,6 +128,26 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
 
     val transparency = option("viewer-transparency", false)
     val revealSpoilers = option("viewer-reveal-spoilers", true)
+
+    /** How much disk space viewed files may take. */
+    val cacheMegabytes = Amount("cache-megabytes", 500, 100..5000, this)
+    val prefetch = option("prefetch-media", false)
+    val prefetchMegabytes = Amount("prefetch-megabytes", 5, 1..50, this)
+
+    /** What pulling a file up or down does. The defaults are KurobaEx's. */
+    val pullUp = Choice("viewer-pull-up", PullAction.CLOSE, PullAction.entries, this)
+    val pullDown = Choice("viewer-pull-down", PullAction.SAVE, PullAction.entries, this)
+
+    private var buttons by mutableStateOf(
+        saved["viewer-buttons"].orEmpty().split(',').mapNotNull { name -> ViewerButton.entries.firstOrNull { it.name == name } }
+            .takeIf { it.toSet() == ViewerButton.entries.toSet() } ?: ViewerButton.entries,
+    )
+    var viewerButtons: List<ViewerButton>
+        get() = buttons
+        set(value) {
+            buttons = value
+            save("viewer-buttons", value.joinToString(",") { it.name })
+        }
 
     /** Off as in KurobaEx, because the sounds come from other file hosts, which then see the person's address. */
     val soundPosts = option("viewer-sound-posts", false)

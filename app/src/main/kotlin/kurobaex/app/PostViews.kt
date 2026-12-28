@@ -57,6 +57,7 @@ import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
+import kurobaex.sites.FilterPart
 import kurobaex.sites.Poster
 import kurobaex.sites.PostLink
 import kurobaex.sites.Sites
@@ -85,7 +86,7 @@ fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable 
                     browser.toggleBookmark(key, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
                 },
                 if (browser.isHidden(board, null, post)) {
-                    ContextMenuItem("Show again") { browser.hides.remove(key, post.number, post.number) }
+                    ContextMenuItem("Show again") { browser.restoreThread(board, post) }
                 } else {
                     ContextMenuItem("Hide") {
                         browser.hides.put(key, post.number, post.number, PostHide(onlyHide = true, withReplies = false))
@@ -117,6 +118,9 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
                 // The first post is hidden from the catalog, together with its thread.
                 ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
                 ContextMenuItem("Remove") { tab.hideQuestion = post.number to false }.takeIf { post.number != tab.number },
+                post.poster.trip?.let { ContextMenuItem("Filter this tripcode") { browser.filterBy(FilterPart.TRIPCODE, it) } },
+                post.poster.id?.let { ContextMenuItem("Filter this ID") { browser.filterBy(FilterPart.ID, it) } },
+                post.name?.takeIf { it != "Anonymous" }?.let { ContextMenuItem("Filter this name") { browser.filterBy(FilterPart.NAME, it) } },
                 ContextMenuItem("Open in archive") { browser.askArchive(ArchiveWish(tab.board, tab.number, post.number)) }
                     .takeIf { Sites.archivesOf(tab.board).isNotEmpty() },
                 ContextMenuItem("Copy the post's text") {
@@ -208,6 +212,7 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
             .background(if (marked) Color(theme.postHighlight) else Color.Transparent),
     ) {
         NewMark(theme, browser, tab, post)
+        tab.verdicts[post.number]?.color?.let { Box(Modifier.width(6.dp).fillMaxHeight().background(Color(0xFF000000 or it.toLong()))) }
         Row(
             Modifier.weight(1f).padding(10.dp).alpha(if (post.deleted) 0.55f else 1f),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -496,10 +501,12 @@ private fun PostThumbnail(
         }
     }
     if (tab == null) return picture()
+    if (browser.options.prefetch.on) LaunchedEffect(image.imageUrl) { browser.prefetch(image) }
     // Right-clicking a picture offers to save it, above what the post itself offers.
     ContextMenuArea(items = {
         val item = MediaItem(image, board, all.firstOrNull { post -> post.images.any { it === image } }?.number, null, tab.number)
-        listOf(
+        listOfNotNull(
+            image.md5?.let { ContextMenuItem("Filter posts with this image's hash") { browser.filterBy(FilterPart.IMAGE, it) } },
             ContextMenuItem("Download file") { browser.save(listOf(item)) },
             ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
         )

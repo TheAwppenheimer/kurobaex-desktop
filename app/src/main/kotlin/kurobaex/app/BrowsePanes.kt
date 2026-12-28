@@ -185,7 +185,7 @@ fun CatalogPane(
             return@Column
         }
         val hides = browser.hides
-        val removed = tab.catalog.items.filter { hides.ofThread(board.key, it.number)?.onlyHide == false }
+        val removed = tab.catalog.items.filter { browser.threadHide(board, it)?.onlyHide == false }
         val threads = remember(tab.catalog.items, browser.order, tab.search, removed) {
             sortCatalog(tab.catalog.items - removed.toSet(), browser.order, System.currentTimeMillis() / 1000)
                 .filter { matchesSearch(it, tab.search.orEmpty()) }
@@ -345,8 +345,8 @@ private fun CatalogBar(
     }
     if (showHidden) {
         val code = tab.board.key
-        val hidden = tab.catalog.items.mapNotNull { post -> browser.hides.ofThread(code, post.number)?.let { post to it.onlyHide } }
-        HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.hides.remove(code, it.number, it.number) } }) {
+        val hidden = tab.catalog.items.mapNotNull { post -> browser.threadHide(tab.board, post)?.let { post to it.onlyHide } }
+        HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.restoreThread(tab.board, it) } }) {
             showHidden = false
         }
     }
@@ -436,9 +436,10 @@ private fun Catalog(
 private fun CatalogEntry(theme: KurobaTheme, browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
     ThreadMenu(browser, board, post) {
         if (browser.isHidden(board, null, post)) {
-            HiddenLine(theme, post, removed = false) { browser.hides.remove(board.key, post.number, post.number) }
+            HiddenLine(theme, post, removed = false) { browser.restoreThread(board, post) }
         } else {
-            content()
+            val color = browser.filters.judge(board.key, post, isFirst = true, isMine = false).color
+            if (color == null) content() else Box(Modifier.border(3.dp, Color(0xFF000000 or color.toLong()))) { content() }
         }
     }
 }

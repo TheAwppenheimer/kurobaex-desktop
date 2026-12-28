@@ -25,7 +25,16 @@ data class PostImage(
     val size: Long,
     val width: Int = 0,
     val height: Int = 0,
+    /** In hexadecimal. Not every site tells it. */
+    val md5: String? = null,
 )
+
+/** Sites send the hash either as base64 or already as hexadecimal. */
+internal fun hexHash(text: String?): String? {
+    if (text == null || Regex("[0-9a-fA-F]{32}").matches(text)) return text?.lowercase()
+    val bytes = runCatching { java.util.Base64.getDecoder().decode(text) }.getOrNull() ?: return null
+    return if (bytes.size == 16) bytes.joinToString("") { "%02x".format(it) } else null
+}
 
 /** A small picture beside the name: a country flag, a flag of the board, or a 4chan Pass leaf. */
 data class PostIcon(val url: String, val name: String)

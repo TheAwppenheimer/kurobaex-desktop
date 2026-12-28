@@ -58,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kurobaex.core.Duplicates
 import kurobaex.core.KurobaTheme
+import kurobaex.core.freeFile
 import kurobaex.sites.boardLabel
 import kurobaex.sites.readableSize
 import java.io.File
@@ -72,6 +73,20 @@ fun chooseFolder(title: String, start: File?): File? {
     chooser.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
     return if (chooser.showDialog(null, "Choose this folder") == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
 }
+
+private fun pickFile(title: String, save: Boolean, name: String?): File? {
+    runCatching { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) }
+    val chooser = JFileChooser()
+    chooser.dialogTitle = title
+    name?.let { chooser.selectedFile = File(chooser.currentDirectory, it) }
+    val answer = if (save) chooser.showSaveDialog(null) else chooser.showOpenDialog(null)
+    return if (answer == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+}
+
+fun openFile(title: String): File? = pickFile(title, save = false, null)
+
+/** Never replaces a file: a number is added to the name instead. */
+fun saveFile(title: String, name: String): File? = pickFile(title, save = true, name)?.let { freeFile(it.parentFile, it.name.let { n -> if ('.' in n) n else "$n.${name.substringAfterLast('.')}" }) }
 
 /** Takes the catalog's place, so threads open beside it. */
 @Composable
@@ -306,11 +321,18 @@ fun DownloadDialogs(theme: KurobaTheme, browser: Browser) {
         val duplicates = browser.downloads.duplicates
         if (duplicates.isEmpty()) browser.downloads.resolving = false else ResolveDuplicates(theme, browser, duplicates)
     }
+    if (browser.showFilters) FiltersDialog(theme, browser) { browser.showFilters = false }
+    browser.imageSearch?.let { ImageSearchDialog(theme, browser, it) { browser.imageSearch = null } }
+    if (browser.gestureSettings) GestureDialog(theme, browser.options) { browser.gestureSettings = false }
+    if (browser.buttonSettings) {
+        val options = browser.options
+        ReorderDialog(theme, "Reorder media viewer buttons", options.viewerButtons, { it.title }, { browser.buttonSettings = false }) { options.viewerButtons = it }
+    }
     browser.threadToSave?.let { tab -> SaveThreadDialog(browser, tab) { browser.threadToSave = null } }
 }
 
 @Composable
-private fun DialogBox(theme: KurobaTheme, width: Int, onClose: () -> Unit, content: @Composable () -> Unit) {
+fun DialogBox(theme: KurobaTheme, width: Int, onClose: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onClose) {
         Surface(Modifier.width(width.dp), elevation = 24.dp, color = Color(theme.back)) { content() }
     }

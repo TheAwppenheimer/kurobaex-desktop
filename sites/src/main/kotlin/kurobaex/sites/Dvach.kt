@@ -85,7 +85,7 @@ object Dvach : ChanSite("2ch.hk", "https://2ch.life", listOf("2ch.hk", "2ch.su",
         return PostImage(
             name.substringBeforeLast('.'), stored.substringAfterLast('.', ""),
             "$address/${file.text("thumbnail")?.removePrefix("/") ?: path}", "$address/$path", spoiler = false,
-            file.number("size") * 1024, file.number("width").toInt(), file.number("height").toInt(),
+            file.number("size") * 1024, file.number("width").toInt(), file.number("height").toInt(), hexHash(file.text("md5")),
         )
     }
 }

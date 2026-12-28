@@ -38,6 +38,7 @@ import androidx.compose.material.TextButton
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -248,6 +249,11 @@ private fun SettingsPane(
             )
         }
 
+        Text("Filters", color = Color(theme.accent))
+        Button(onClick = { browser.showFilters = true }) { Text("Filters (${browser.filters.all.size})") }
+        OptionItem("Bookmark new threads that match a watch filter", browser.options.watchFilters)
+        AmountSlider("Check the catalogs every", browser.options.filterMinutes, " min", 5)
+
         Text("Bookmarks", color = Color(theme.accent))
         Column {
             OptionItem("Watch bookmarked threads for new posts", browser.options.watchBookmarks)
@@ -257,6 +263,26 @@ private fun SettingsPane(
             OptionItem("Keep running beside the clock when the window is closed", browser.options.stayInTray)
         }
         AmountSlider("Check while minimized, every", browser.options.backgroundMinutes, " min", 1)
+
+        Text("Media", color = Color(theme.accent))
+        Column {
+            OptionItem("Enable sound posts (sounds come from other file hosts)", browser.options.soundPosts)
+            OptionItem("Enable media prefetching (files of posts on screen are loaded in advance)", browser.options.prefetch)
+        }
+        AmountSlider("Prefetch files up to", browser.options.prefetchMegabytes, " MB", 1)
+        AmountSlider("Media disk cache size", browser.options.cacheMegabytes, " MB", 100)
+        var cached by remember { mutableStateOf(-1L) }
+        LaunchedEffect(Unit) { cached = browser.cacheSize() }
+        Button(enabled = cached > 0, onClick = {
+            scope.launch {
+                browser.clearCache()
+                cached = browser.cacheSize()
+            }
+        }) { Text("Clear media cache" + if (cached >= 0) " (${readableSize(cached)})" else "") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { browser.gestureSettings = true }) { Text("Viewer gestures") }
+            Button(onClick = { browser.buttonSettings = true }) { Text("Order of viewer buttons") }
+        }
 
         Text("Downloads", color = Color(theme.accent))
         Button(onClick = { browser.saveDialog = emptyList() }) { Text("Download settings") }

@@ -147,6 +147,7 @@ fun main(args: Array<String>) {
         }
 
         LaunchedEffect(Unit) { browser.savedThreads.keepUpdated() }
+        LaunchedEffect(Unit) { browser.watchFilters() }
         LaunchedEffect(Unit) { browser.watchBookmarks { hidden || windowState.isMinimized } }
         LaunchedEffect(Unit) {
             while (true) {

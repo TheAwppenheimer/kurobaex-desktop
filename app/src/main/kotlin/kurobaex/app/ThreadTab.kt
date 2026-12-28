@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kurobaex.sites.Board
 import kurobaex.sites.Post
+import kurobaex.sites.Verdict
 import kurobaex.sites.hiddenPosts
 import kurobaex.sites.repliesByPost
 
@@ -48,14 +49,28 @@ class BoardTab(val board: Board) {
 }
 
 /** One open thread, with its own place in the list. */
-class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceEntity?, hides: Hides) {
+class ThreadTab(
+    val board: Board, val number: Long, title: String, place: PlaceEntity?, hides: Hides, filters: Filters,
+    private val mine: (String, Long) -> Set<Long>,
+) {
     var title by mutableStateOf(title)
     var posts by mutableStateOf(Loadable<Post>())
         private set
     var replies by mutableStateOf<Map<Long, List<Long>>>(emptyMap())
         private set
     /** Posts to fold away (true) or leave out (false). */
-    val hidden by derivedStateOf { hiddenPosts(number, replies, hides.of(board.key, number)) }
+    val hidden by derivedStateOf {
+        val filtered = verdicts.mapNotNull { (post, verdict) -> verdict.hide?.let { post to it } }.toMap()
+        // The person's own choice about a post goes before what a filter says.
+        hiddenPosts(number, replies, filtered + hides.of(board.key, number))
+    }
+
+    /** What the filters say about the posts they apply to. */
+    val verdicts: Map<Long, Verdict> by derivedStateOf {
+        if (filters.all.isEmpty()) return@derivedStateOf emptyMap()
+        val own = mine(board.key, number)
+        posts.items.associate { it.number to filters.judge(board.key, it, it.number == number, it.number in own) }.filterValues { it.hide != null || it.color != null }
+    }
 
     /** A post that is about to be hidden (true) or removed (false), until the question about its replies is answered. */
     var hideQuestion by mutableStateOf<Pair<Long, Boolean>?>(null)

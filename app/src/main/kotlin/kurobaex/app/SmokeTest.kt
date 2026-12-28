@@ -14,6 +14,9 @@ import kurobaex.sites.Board
 import kurobaex.sites.Sites
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
+import kurobaex.sites.FilterAction
+import kurobaex.sites.FilterPart
+import kurobaex.sites.PostFilter
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.Poster
@@ -144,6 +147,7 @@ suspend fun runSmokeTest(
         checkArchives(browser, tab, root, pages, screenshots)
         checkDownloads(browser, tab, board, root, pages, screenshots, showSection)
         checkSavedThreads(browser, tab, board, root, pages, screenshots, showSection)
+        checkFilters(browser, tab, root, pages, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -800,9 +804,69 @@ private suspend fun checkSoundPosts(browser: Browser, board: Board, root: String
     if (screenshots) screenshot("soundfailed")
     pages.remove("/gone.ogg")
     viewer.move(1)
+    if (screenshots) {
+        browser.gestureSettings = true
+        delay(700)
+        screenshot("gestures")
+        browser.gestureSettings = false
+        browser.buttonSettings = true
+        delay(700)
+        screenshot("buttons")
+        browser.buttonSettings = false
+        browser.imageSearch = "$root/sample.png"
+        delay(700)
+        screenshot("imagesearch")
+        browser.imageSearch = null
+    }
     until("the moving picture with sound") { time(viewer.player) >= 0 && time(viewer.soundPlayer) > 0.5 }
     browser.viewer = null
     browser.options.soundPosts.on = false
     browser.soundAddress = { it }
     println("Smoke: sound posts ok")
+}
+
+/** Filters hide, colour and remove posts; a watch filter bookmarks a thread of a catalog. */
+private suspend fun checkFilters(browser: Browser, tab: ThreadTab, root: String, pages: MutableMap<String, String>, screenshots: Boolean) {
+    val filters = browser.filters
+    val normal = tab.hidden.size
+    filters.all = listOf(
+        PostFilter("\"First reply\"", action = FilterAction.HIGHLIGHT, color = 0x40A050),
+        PostFilter("/^Second/m", action = FilterAction.HIDE), PostFilter("third", action = FilterAction.REMOVE),
+    )
+    check(tab.hidden == mapOf(102L to true, 103L to false) && tab.verdicts[101L]?.color == 0x40A050) { "Filters gave ${tab.hidden}, ${tab.verdicts}" }
+    delay(700)
+    if (screenshots) screenshot("filtered")
+    browser.restore(tab, 102)
+    check(102L !in tab.hidden) { "A filtered post did not come back" }
+    browser.showFilters = true
+    delay(700)
+    if (screenshots) screenshot("filters")
+    browser.showFilters = false
+    delay(200)
+    browser.filterBy(FilterPart.ID, "AbCd1234")
+    delay(700)
+    if (screenshots) screenshot("filteredit")
+    press(KeyEvent.VK_ESCAPE)
+    until("Esc to close the filter") { !browser.showFilters }
+
+    val realApi = Chan4.api
+    Chan4.api = "$root/api"
+    pages["/api/test/catalog.json"] = """[{"page":1,"threads":[{"no":970,"sub":"About penguins"},{"no":971,"sub":"About cats"}]}]"""
+    filters.all = listOf(PostFilter("penguin*", action = FilterAction.WATCH, boards = setOf("test"), notify = true))
+    val told = mutableListOf<String>()
+    val realNotify = browser.notify
+    browser.notify = { title, text, _ -> told.add("$title: $text") }
+    browser.checkWatchFilters()
+    check(browser.bookmarks.all.map { it.thread } == listOf(970L)) { "Bookmarked: ${browser.bookmarks.all}" }
+    check(told == listOf("About penguins: Bookmarked 1 new matched thread")) { "Told: $told" }
+    browser.deleteBookmarks(browser.bookmarks.all)
+    browser.checkWatchFilters()
+    check(browser.bookmarks.all.isEmpty()) { "A deleted bookmark came back" }
+    browser.notify = realNotify
+    pages.remove("/api/test/catalog.json")
+    Chan4.api = realApi
+    filters.all = emptyList()
+    browser.hides.clear()
+    check(tab.hidden.size == normal) { "Filters left something behind" }
+    println("Smoke: filters ok")
 }

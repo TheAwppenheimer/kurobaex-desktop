@@ -134,6 +134,7 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
         var width = 0
         var height = 0
         var deleted = false
+        var md5: String? = null
         var trip: String? = null
         var id: String? = null
         var capcode: String? = null
@@ -166,6 +167,7 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
                 "w" -> width = reader.nextInt()
                 "h" -> height = reader.nextInt()
                 "fsize" -> size = reader.nextLong()
+                "md5" -> md5 = reader.nextString()
                 "filedeleted" -> deleted = reader.nextInt() == 1
                 "trip" -> trip = reader.nextString()
                 "id" -> id = reader.nextString()
@@ -195,7 +197,7 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
                 spoiler -> "https://s.4cdn.org/image/spoiler.png"
                 else -> "$files/${board.code}/${file}s.jpg"
             }
-            PostImage(fileName ?: file, ext, thumbnail, "$files/${board.code}/$file.$ext", spoiler, size, width, height)
+            PostImage(fileName ?: file, ext, thumbnail, "$files/${board.code}/$file.$ext", spoiler, size, width, height, hexHash(md5))
         } else {
             null
         }

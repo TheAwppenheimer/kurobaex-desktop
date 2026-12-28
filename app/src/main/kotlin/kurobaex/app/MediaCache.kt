@@ -8,10 +8,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 
-private const val MAX_BYTES = 500L * 1024 * 1024
-
-/** Full-size files on disk. The least recently used ones are deleted above 500 MB. */
-class MediaCache(private val folder: File) {
+/** Full-size files on disk. The least recently used ones are deleted when there are more than [limit] bytes. */
+class MediaCache(private val folder: File, private val limit: () -> Long) {
     fun fileFor(url: String) = File(folder, url.substringAfter("://").replace(Regex("[^A-Za-z0-9._-]"), "_"))
 
     private val downloads = ConcurrentHashMap<String, Any>()
@@ -42,11 +40,16 @@ class MediaCache(private val folder: File) {
         return file
     }
 
+    fun size(): Long = folder.listFiles().orEmpty().sumOf { it.length() }
+
+    /** Files that are being shown right now cannot be deleted and stay. */
+    fun clear() = folder.listFiles().orEmpty().forEach { it.delete() }
+
     private fun trim(keep: File) {
         val files = folder.listFiles { it: File -> it.isFile && it.extension != "part" }.orEmpty()
         var total = files.sumOf { it.length() }
         for (file in files.sortedBy { it.lastModified() }) {
-            if (total <= MAX_BYTES) break
+            if (total <= limit()) break
             val size = file.length()
             if (file != keep && file.delete()) total -= size
         }

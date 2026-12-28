@@ -63,7 +63,10 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -78,6 +81,7 @@ import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
 import kurobaex.core.Playing
 import kurobaex.core.SoundSync
+import kurobaex.core.serverName
 import kurobaex.sites.Board
 import kurobaex.sites.PostImage
 import kurobaex.sites.soundLink
@@ -105,6 +109,10 @@ private val BACKDROP = Color(0xD9000000)
 /** How far a file must be pulled to go to the next one. */
 private val SWIPE_DISTANCE = 45.dp
 
+/** How far a file must be pulled up or down before letting go does something. */
+private val PULL_DISTANCE = 110.dp
+private const val AUTO_SWIPE_MS = 4_000L
+
 /** A flick faster than this, per second, goes to the next file whatever the distance. */
 private val SWIPE_SPEED = 350.dp
 
@@ -122,6 +130,9 @@ class MediaItem(
 class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, private val sound: SoundState) {
     var index by mutableStateOf(start)
     var player by mutableStateOf<MpvPlayer?>(null)
+
+    /** KurobaEx's "auto page swiper": goes to the next file by itself. */
+    var autoSwipe by mutableStateOf(false)
 
     /** The sound linked in the name of the file on screen, once it is loaded. */
     var soundPlayer by mutableStateOf<MpvPlayer?>(null)
@@ -263,13 +274,43 @@ fun MediaViewer(
         }
     }
 
-    fun onDrag(amount: Float) {
-        speed.addPosition(System.currentTimeMillis(), Offset(drag.value + amount, 0f))
-        scope.launch { drag.snapTo(drag.value + amount) }
+    // A pull is either sideways or up and down, decided by its first movement.
+    var pull by remember { mutableStateOf(0f) }
+    var upright by remember { mutableStateOf<Boolean?>(null) }
+    val pullDistance = with(LocalDensity.current) { PULL_DISTANCE.toPx() }
+    fun pullAction() = (if (pull < 0) browser.options.pullUp else browser.options.pullDown).value.takeIf { abs(pull) > pullDistance && it != PullAction.NOTHING }
+
+    fun onDrag(amount: Offset) {
+        if (upright == null) upright = abs(amount.y) > abs(amount.x) * 1.5f
+        if (upright == true) {
+            pull += amount.y
+            return
+        }
+        speed.addPosition(System.currentTimeMillis(), Offset(drag.value + amount.x, 0f))
+        scope.launch { drag.snapTo(drag.value + amount.x) }
     }
 
     // A short pull is enough, and a quick flick needs even less.
     fun endDrag() {
+        val action = pullAction()
+        val wasUpright = upright == true
+        upright = null
+        pull = 0f
+        if (wasUpright) {
+            when (action) {
+                PullAction.SAVE -> {
+                    state.askedFor = state.index
+                    browser.save(listOf(state.items[state.index]))
+                }
+                PullAction.CLOSE -> onClose()
+                PullAction.ALBUM -> {
+                    browser.openAlbum(state.tab)
+                    onClose()
+                }
+                else -> Unit
+            }
+            return
+        }
         val moved = drag.value
         val velocity = speed.calculateVelocity().x
         speed.resetTracking()
@@ -288,7 +329,17 @@ fun MediaViewer(
         }
     }
 
-    Box(
+    LaunchedEffect(state.index, state.autoSwipe) {
+        if (!state.autoSwipe) return@LaunchedEffect
+        snapshotFlow { state.ready[state.index] }.first { it == true }
+        delay(AUTO_SWIPE_MS)
+        // A video is watched to its end first.
+        while (state.playback?.let { !it.paused && it.position < it.length - 0.6f } == true) delay(200)
+        if (state.index < state.items.lastIndex) state.move(1) else state.autoSwipe = false
+    }
+
+    val clipboard = LocalClipboardManager.current
+    ContextMenuArea(items = { fileMenu(browser, state, clipboard) }) { Box(
         Modifier.fillMaxSize().background(BACKDROP).clipToBounds()
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             // Also keeps clicks from reaching the screen underneath.
@@ -302,7 +353,7 @@ fun MediaViewer(
             key(index, state.reloads[index] ?: 0) {
                 MediaContent(
                     theme, browser, state, index, state.items[index].image, inBackground,
-                    Modifier.fillMaxSize().offset { IntOffset(((index - state.index) * width + drag.value).roundToInt(), 0) },
+                    Modifier.fillMaxSize().offset { IntOffset(((index - state.index) * width + drag.value).roundToInt(), if (index == state.index) pull.roundToInt() else 0) },
                     ::onDrag, ::endDrag,
                 )
             }
@@ -325,13 +376,38 @@ fun MediaViewer(
                 )
             }
         }
+        pullAction()?.let {
+            Text(it.title, Modifier.align(Alignment.Center).background(SHADE, CircleShape).padding(horizontal = 20.dp, vertical = 12.dp), color = Color.White)
+        }
         if (state.controlsVisible) {
             TopBar(theme, browser, state, onClose)
             ActionStrip(browser, state, Modifier.align(Alignment.CenterStart), onClose)
         }
         val tab = state.tab
         if (tab != null && tab.popups.isNotEmpty()) QuotePopup(theme, browser, tab, onShowInThread = onClose)
-    }
+    } }
+}
+
+/** KurobaEx's menu for a long press on a file. */
+private fun fileMenu(browser: Browser, state: ViewerState, clipboard: ClipboardManager): List<ContextMenuItem> {
+    val image = state.items[state.index].image
+    fun copy(title: String, text: String?) = if (text.isNullOrEmpty()) null else ContextMenuItem(title) { clipboard.setText(AnnotatedString(text)) }
+    // Search engines cannot look at videos, but they can at the small picture.
+    val searchable = if (image.extension.lowercase() in videoTypes) image.thumbnailUrl else image.imageUrl
+    return listOfNotNull(
+        copy("Copy file address", image.imageUrl),
+        copy("Copy thumbnail address", image.thumbnailUrl),
+        copy("Copy original file name", "${image.fileName}.${image.extension}"),
+        copy("Copy server file name", serverName(image.imageUrl)),
+        copy("Copy file hash (MD5)", image.md5),
+        ContextMenuItem("Open in a browser") { browser.openWebsite(image.imageUrl) },
+        ContextMenuItem("Image search") { browser.imageSearch = searchable }.takeIf { searchable.isNotEmpty() },
+        ContextMenuItem("Download file") {
+            state.askedFor = state.index
+            browser.save(listOf(state.items[state.index]))
+        },
+        ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(state.items[state.index]) },
+    )
 }
 
 @Composable
@@ -378,8 +454,18 @@ private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerS
                 OptionItem("Pause players when the app is minimized", options.pauseInBackground)
                 OptionItem("Load two files ahead instead of one", options.preloadTwo)
                 OptionItem("Enable sound posts (sounds come from other file hosts)", options.soundPosts)
-                MissingItem("Media viewer gesture settings")
-                MissingItem("Reorder media viewer buttons")
+                DropdownMenuItem(onClick = {
+                    menu = false
+                    state.autoSwipe = !state.autoSwipe
+                }) { Text(if (state.autoSwipe) "Stop auto page swiper" else "Launch auto page swiper", fontSize = 14.sp) }
+                DropdownMenuItem(onClick = {
+                    menu = false
+                    browser.gestureSettings = true
+                }) { Text("Media viewer gesture settings", fontSize = 14.sp) }
+                DropdownMenuItem(onClick = {
+                    menu = false
+                    browser.buttonSettings = true
+                }) { Text("Reorder media viewer buttons", fontSize = 14.sp) }
             }
         }
     }
@@ -412,46 +498,58 @@ private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier
         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
             val board = item.board
             val post = item.post
-            if (board != null && post != null) {
-                IconAction("goto", "Go to post", Color.White, round, 26.dp) {
-                    val tab = state.tab
-                    if (tab != null) tab.goTo = post else browser.openThread(board, item.thread ?: post, post.takeIf { item.thread != null && item.thread != post })
-                    onClose()
-                }
-            }
-            val replies = state.tab?.replies?.get(post).orEmpty()
-            if (replies.isNotEmpty()) {
-                Box {
-                    IconAction("replies", "Replies to this post", Color.White, round, 26.dp) {
-                        state.tab?.showPosts(replies)
+            for (button in browser.options.viewerButtons) {
+                when (button) {
+                    ViewerButton.GO_TO_POST -> {
+                        if (board != null && post != null) {
+                            IconAction("goto", "Go to post", Color.White, round, 26.dp) {
+                                val tab = state.tab
+                                if (tab != null) tab.goTo = post else browser.openThread(board, item.thread ?: post, post.takeIf { item.thread != null && item.thread != post })
+                                onClose()
+                            }
+                        }
                     }
-                    Text(
-                        if (replies.size > 99) "99+" else "${replies.size}",
-                        Modifier.align(Alignment.TopEnd).background(SHADE, CircleShape).padding(horizontal = 5.dp),
-                        color = Color.White, fontSize = 11.sp,
-                    )
+                    ViewerButton.REPLIES -> {
+                        val replies = state.tab?.replies?.get(post).orEmpty()
+                        if (replies.isNotEmpty()) {
+                            Box {
+                                IconAction("replies", "Replies to this post", Color.White, round, 26.dp) {
+                                    state.tab?.showPosts(replies)
+                                }
+                                Text(
+                                    if (replies.size > 99) "99+" else "${replies.size}",
+                                    Modifier.align(Alignment.TopEnd).background(SHADE, CircleShape).padding(horizontal = 5.dp),
+                                    color = Color.White, fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                    ViewerButton.RELOAD -> {
+                        IconAction("reload", "Download the file again and show it", Color.White, round, 26.dp) {
+                            browser.forgetMedia(item.image.imageUrl)
+                            state.positions.remove(state.index)
+                            state.reloads[state.index] = (state.reloads[state.index] ?: 0) + 1
+                        }
+                    }
+                    ViewerButton.DOWNLOAD -> {
+                        fun download() {
+                            state.askedFor = state.index
+                            browser.save(listOf(item))
+                        }
+                        ContextMenuArea(items = {
+                            listOf(
+                                ContextMenuItem("Download file", ::download),
+                                ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
+                            )
+                        }) {
+                            val done = file?.state == Saving.DONE || file?.state == Saving.SKIPPED
+                            IconAction(
+                                if (done) "done" else "download", "Download (right-click for options)", Color.White, round, 26.dp,
+                                enabled = !done && file?.state?.isActive != true, onClick = ::download,
+                            )
+                        }
+                    }
                 }
-            }
-            IconAction("reload", "Download the file again and show it", Color.White, round, 26.dp) {
-                browser.forgetMedia(item.image.imageUrl)
-                state.positions.remove(state.index)
-                state.reloads[state.index] = (state.reloads[state.index] ?: 0) + 1
-            }
-            fun download() {
-                state.askedFor = state.index
-                browser.save(listOf(item))
-            }
-            ContextMenuArea(items = {
-                listOf(
-                    ContextMenuItem("Download file", ::download),
-                    ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
-                )
-            }) {
-                val done = file?.state == Saving.DONE || file?.state == Saving.SKIPPED
-                IconAction(
-                    if (done) "done" else "download", "Download (right-click for options)", Color.White, round, 26.dp,
-                    enabled = !done && file?.state?.isActive != true, onClick = ::download,
-                )
             }
         }
         message?.let {
@@ -473,7 +571,7 @@ private fun MediaContent(
     image: PostImage,
     inBackground: Boolean,
     modifier: Modifier,
-    onDrag: (Float) -> Unit,
+    onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
 ) {
     val active = index == state.index
@@ -520,7 +618,7 @@ private fun MediaContent(
     val swipe = Modifier.pointerInput(Unit) {
         detectDragGestures(onDragEnd = { pullEnd() }, onDragCancel = { pullEnd() }) { change, amount ->
             change.consume()
-            pull(amount.x)
+            pull(amount)
         }
     }
     val picture = bitmap
@@ -829,7 +927,7 @@ private fun ZoomableImage(
     image: ImageBitmap,
     paper: Color?,
     modifier: Modifier,
-    onDrag: (Float) -> Unit,
+    onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
 ) {
     var zoom by remember { mutableStateOf(1f) }
@@ -850,7 +948,7 @@ private fun ZoomableImage(
                 val end = { if (zoom == 1f) swipeEnd() }
                 detectDragGestures(onDragEnd = end, onDragCancel = end) { change, amount ->
                     change.consume()
-                    if (zoom > 1f) offset += amount else swipe(amount.x)
+                    if (zoom > 1f) offset += amount else swipe(amount)
                 }
             },
     ) {

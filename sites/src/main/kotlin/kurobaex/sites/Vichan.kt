@@ -62,7 +62,7 @@ open class Vichan(
         }
         return PostImage(
             unescape(file.text("filename") ?: id), extension, small, full, file.flag("spoiler"),
-            file.number("fsize"), file.number("w").toInt(), file.number("h").toInt(),
+            file.number("fsize"), file.number("w").toInt(), file.number("h").toInt(), hexHash(file.text("md5")),
         )
     }
 
