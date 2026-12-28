@@ -347,7 +347,10 @@ private fun Details(theme: KurobaTheme, browser: Browser, post: Post, inCatalog:
     poster.icons.forEach { icon ->
         val bitmap by produceState<ImageBitmap?>(null, icon.url) { value = browser.thumbnail(icon.url) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            bitmap?.let { Image(it, icon.name, Modifier.padding(end = 6.dp).height(12.dp)) }
+            bitmap?.let {
+                // Both sides are given: a post asks its parts for their size before anything is drawn.
+                Image(it, icon.name, Modifier.padding(end = 6.dp).size((12f * it.width / it.height).coerceAtMost(40f).dp, 12.dp))
+            }
             Text(icon.name, color = Color(theme.textHint), fontSize = 12.sp)
         }
     }
@@ -360,7 +363,7 @@ private fun idColor(poster: Poster, isLight: Boolean): Color {
     val high = maxOf(color.red, color.green, color.blue)
     val low = minOf(color.red, color.green, color.blue)
     val lightness = (high + low) / 2
-    val wanted = if (!isLight && lightness < 0.5f) 0.7f else if (isLight && lightness > 0.5f) 0.3f else return color
+    val wanted = if (!isLight && lightness < 0.65f) 0.7f else if (isLight && lightness > 0.35f) 0.3f else return color
     val range = high - low
     if (range == 0f) return Color.hsl(0f, 0f, wanted)
     val saturation = range / (1 - abs(2 * lightness - 1))

@@ -4,14 +4,14 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 
 | Feature | Status |
 | --- | --- |
-| Dark and light built-in themes | 2: main colors only, not yet tried by a person |
+| Dark and light built-in themes | 2: main colors only |
 | 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works, with automatic refresh, unseen marks, deleted posts kept, reading place remembered |
-| Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
+| Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: tried on the user's PC |
 | Search in a thread, thread menu | 2: marks and steps through results; no filter mode or download |
 | Theme editor, gallery, holiday themes | 3 |
-| Proxies | 2: one global proxy, no login, not yet tried by a person |
-| Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |
-| Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 2: 4chan only |
+| Proxies | 2: one global proxy, no login |
+| Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; tried on the user's PC |
+| Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 1 |
 | Hidden and removed threads and posts, whole reply chains, list to restore them | 1 |
 | Drag with the mouse to scroll, with glide (as on a touch screen) | 1 |
 | Navigation history panel: grid or list, search, pin, select, delete, options | 1 |
@@ -23,13 +23,11 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Adding any vichan or LynxChan site by its address | 1, not in KurobaEx |
 | Several files in one post | 1 |
 | Sites and archives marked dead in the original README | Left out (approved 26 Dec 2026) |
-| Site and board setup; catalog list, grid and staggered layouts | 3 |
-| Thread view, reply chains, quote popups, scrollbar post map | 3 |
-| Tabs, history, pinning, auto refresh, unseen marks, scroll memory | 3 |
+| Scrollbar map of your posts and replies; reply chains in one view | 3 |
 | Prefetching; YouTube, SoundCloud, Streamable titles and durations | 3 |
-| Search (thread, catalog, global), composite catalogs | 3 |
+| Composite catalogs (several boards in one) | 3 |
 | Board archive (4chan) | 2: not yet tried on the real site |
-| Bookmarks: watching, groups with automatic grouping, my posts, notifications | 2: no notification sounds, no dragging to reorder (Move up / Move down instead), 4chan only |
+| Bookmarks: watching, groups with automatic grouping, my posts, notifications | 2: no notification sounds, no dragging to reorder (Move up / Move down instead) |
 | Filters, filter watcher | 3 |
 | Media viewer, mpv | 2: controls over the video, drag to the next file with neighbours kept ready, the thread follows along, go to post, replies, reload, download, preloading, options menu; no sound posts, gestures settings or button order; the phone notch, headset and "use mpv" options do not apply on Windows |
 | Albums of catalogs and threads, with selection and download | 1 |
