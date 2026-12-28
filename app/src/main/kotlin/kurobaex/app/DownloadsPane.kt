@@ -322,6 +322,7 @@ fun DownloadDialogs(theme: KurobaTheme, browser: Browser, themes: ThemeStore) {
         if (duplicates.isEmpty()) browser.downloads.resolving = false else ResolveDuplicates(theme, browser, duplicates)
     }
     if (browser.showFilters) FiltersDialog(theme, browser) { browser.showFilters = false }
+    if (browser.signIn) SignInDialog(theme, browser) { browser.signIn = false }
     if (browser.showCombined) CombinedDialog(theme, browser) { browser.showCombined = false }
     if (browser.showThirdEye) ThirdEyeDialog(theme, browser.thirdEye) { browser.showThirdEye = false }
     if (browser.showThemes) ThemesDialog(theme, browser, themes) { browser.showThemes = false }

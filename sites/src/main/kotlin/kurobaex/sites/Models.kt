@@ -9,6 +9,12 @@ data class Board(
     val workSafe: Boolean,
     val customSpoilers: Int,
     val site: String = FOURCHAN,
+    /** In bytes and letters. 0 when the site does not say. */
+    val maxFile: Long = 0,
+    val maxVideo: Long = 0,
+    val maxComment: Int = 0,
+    /** Flags a poster can choose, by their code. */
+    val flags: Map<String, String>? = null,
 ) {
     /** What everything about the board is stored under. */
     val key get() = boardKey(site, code)

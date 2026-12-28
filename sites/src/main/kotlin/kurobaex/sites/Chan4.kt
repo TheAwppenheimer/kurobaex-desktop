@@ -41,16 +41,24 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
                     var title = ""
                     var workSafe = false
                     var customSpoilers = -1
+                    var maxFile = 0L
+                    var maxVideo = 0L
+                    var maxComment = 0
+                    val flags = LinkedHashMap<String, String>()
                     reader.readFields { field ->
                         when (field) {
                             "board" -> code = reader.nextString()
                             "title" -> title = reader.nextString()
                             "ws_board" -> workSafe = reader.nextInt() == 1
                             "custom_spoilers" -> customSpoilers = reader.nextInt()
+                            "max_filesize" -> maxFile = reader.nextLong()
+                            "max_webm_filesize" -> maxVideo = reader.nextLong()
+                            "max_comment_chars" -> maxComment = reader.nextInt()
+                            "board_flags" -> reader.readFields { flags[it] = reader.nextString() }
                             else -> reader.skipValue()
                         }
                     }
-                    code?.let { boards.add(Board(it, title, workSafe, customSpoilers)) }
+                    code?.let { boards.add(Board(it, title, workSafe, customSpoilers, FOURCHAN, maxFile, maxVideo, maxComment, flags.ifEmpty { null })) }
                 }
             }
         }

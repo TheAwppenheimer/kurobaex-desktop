@@ -34,6 +34,17 @@ class Amount(private val key: String, default: Int, val range: IntRange, private
         }
 }
 
+/** A short text, saved as soon as it changes. */
+class Words(private val key: String, default: String, private val options: Options) {
+    private var current by mutableStateOf(options.saved[key] ?: default)
+    var value: String
+        get() = current
+        set(new) {
+            current = new
+            options.save(key, new)
+        }
+}
+
 /** One of a few values, saved as soon as it changes. */
 class Choice<T : Enum<T>>(private val key: String, default: T, val values: List<T>, private val options: Options) {
     private var current by mutableStateOf(values.firstOrNull { it.name == options.saved[key] } ?: default)
@@ -75,6 +86,9 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val notifyLastPage = option("notify-last-page", false)
     val stayInTray = option("stay-in-tray", false)
     val backgroundMinutes = Amount("background-minutes", 5, 1..60, this)
+
+    val defaultName = Words("post-default-name", "", this)
+    val bookmarkOwn = option("post-bookmark-thread", true)
 
     val markMine = option("scrollbar-mine", true)
     val markReplies = option("scrollbar-replies", true)

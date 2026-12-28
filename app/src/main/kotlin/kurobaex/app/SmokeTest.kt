@@ -15,6 +15,7 @@ import kurobaex.sites.Board
 import kurobaex.sites.Sites
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
+import kurobaex.sites.Chan4Posting
 import kurobaex.sites.FilterAction
 import kurobaex.sites.FilterPart
 import kurobaex.sites.PictureSource
@@ -42,6 +43,11 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 
+/** What was sent to the small server with POST, and what it answers next. */
+private val received = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+private val answers = ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<String>>()
+private fun answer(path: String, vararg texts: String) = answers.put(path, java.util.concurrent.ConcurrentLinkedQueue(texts.toList()))
+
 /**
  * Run by the build service with --smoke-test. It uses a small web server on the same machine, so it
  * checks the app's own parts (database, downloads, images, video, browser window) and uses only made-up posts.
@@ -66,6 +72,14 @@ suspend fun runSmokeTest(
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/") { exchange ->
         val path = exchange.requestURI.path
+        if (exchange.requestMethod == "POST") {
+            received.add(path to exchange.requestBody.readBytes().toString(Charsets.ISO_8859_1))
+            val answer = (answers[path]?.poll() ?: "").toByteArray()
+            exchange.sendResponseHeaders(200, answer.size.toLong().let { if (it == 0L) -1 else it })
+            exchange.responseBody.use { it.write(answer) }
+            return@createContext
+        }
+        if (path == "/captcha.js") exchange.responseHeaders.add("Set-Cookie", "captchaid=0123456789abcdef01234567extra; path=/")
         val body = pages[path]?.toByteArray() ?: when (path) {
             "/check" -> "<h1>Test page</h1><script>setTimeout(()=>document.cookie='passed=yes;path=/',1500)</script>".toByteArray()
             "/cookies" -> (exchange.requestHeaders.getFirst("Cookie").orEmpty() + "|" +
@@ -75,7 +89,7 @@ suspend fun runSmokeTest(
                 2 -> """{"posts":[{"no":900,"sub":"Growing thread"},{"no":902,"com":"second"},{"no":903,"com":"new"}]}"""
                 else -> ""
             }.toByteArray()
-            else -> File(samples, if (path.startsWith("/files/")) "sample.png" else path.substringAfterLast('/')).let { if (it.exists()) it.readBytes() else ByteArray(0) }
+            else -> File(samples, if (path.startsWith("/files/") || path == "/captcha.js") "sample.png" else path.substringAfterLast('/')).let { if (it.exists()) it.readBytes() else ByteArray(0) }
         }
         if (path == "/check") exchange.responseHeaders.add("Content-Type", "text/html")
         if (path == "/api/test/thread/900.json") {
@@ -152,6 +166,7 @@ suspend fun runSmokeTest(
         checkSavedThreads(browser, tab, board, root, pages, screenshots, showSection)
         checkFilters(browser, tab, root, pages, screenshots)
         checkExtras(browser, tab, board, root, pages, screenshots)
+        checkPosting(browser, tab, board, root, pages, samples, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -933,4 +948,116 @@ private suspend fun checkExtras(browser: Browser, before: ThreadTab, board: Boar
     browser.activate(home)
     browser.activate(before)
     println("Smoke: combined catalog, link titles, Third Eye and themes ok")
+}
+
+/** Writes posts to the small server: with a captcha to pick pictures, a pause, a file, deleting, and a captcha with letters. */
+private suspend fun checkPosting(browser: Browser, before: ThreadTab, board: Board, root: String, pages: MutableMap<String, String>, samples: File, screenshots: Boolean) {
+    val home = browser.activeBoard!!
+    val realApi = Chan4.api
+    val realAddress = Chan4Posting.address
+    Chan4.api = "$root/api"
+    Chan4Posting.address = "$root/sys"
+    val posting = browser.posting
+    val picture = Base64.getEncoder().encodeToString(File(samples, "sample.png").readBytes())
+    val task = """{"str":"Find the image that is <b>not like the others</b>","items":["$picture","$picture","$picture"]}"""
+    pages["/sys/captcha"] = """<script>parent.postMessage({"twister":{"challenge":"made-up","ttl":100,"ticket":"t1","tasks":[$task,$task]}}, '*')</script>"""
+    val start = """{"posts":[{"no":990,"sub":"Write here","com":"Made-up text"}"""
+    pages["/api/test/thread/990.json"] = "$start]}"
+    browser.openThread(board, 990)
+    val thread = browser.activeTab!!
+    until("the thread to load") { thread.posts.items.size == 1 }
+    val form = posting.form(board, 990)
+    browser.quote(thread, thread.posts.items[0], withText = true)
+    check(form.open && form.comment.text == ">>990\n>Made-up text\n") { "The quote is ${form.comment.text}" }
+    form.insert("Hello from the build check")
+    posting.attach(form, File(samples, "sample.png"), "a picture.png")
+    val smaller = reencode(form.files[0].file.readBytes(), "jpg", 80, 0.5f)!!
+    check(decodeImage(smaller)!!.width == 320) { "Wrong size after re-encoding" }
+    posting.replace(form, form.files[0], smaller, "jpg")
+
+    answer("/sys/test/post", "<span id='errmsg'>Error: You must wait 2 seconds before posting.</span>", "<!-- thread:990,no:991 -->")
+    pages["/api/test/thread/990.json"] = "$start,{\"no\":991,\"com\":\"Hello from the build check\"}]}"
+    posting.send(form)
+    until("the captcha") { form.challenge is Challenge.Picks }
+    delay(1_000)
+    if (screenshots) screenshot("reply")
+    posting.pick(form, form.challenge as Challenge.Picks, 2)
+    posting.pick(form, form.challenge as Challenge.Picks, 0)
+    until("the pause the site asked for") { form.waitUntil != null }
+    until("the post to be out") { !form.sending && !form.open }
+    val sent = received.filter { it.first == "/sys/test/post" }
+    check(sent.size == 2 && listOf("made-up", "20", "Hello from the build check", "a picture.jpg", "990").all { it in sent[1].second }) { "Sent: ${sent.map { it.second.take(1500) }}" }
+    until("the post to appear as mine") { thread.posts.items.size == 2 && 991L in browser.bookmarks.myPosts("test", 990) }
+    check(browser.bookmarks.find("test", 990) != null && form.isEmpty) { "The thread was not bookmarked or the form kept its text" }
+    check(posting.canDelete(board, 991)) { "The password was forgotten" }
+    answer("/sys/test/imgboard.php", "<span id='errmsg'>Error: You must wait longer before deleting this post.</span>", "Updating index...")
+    check(posting.delete(board, 990, 991, false)?.contains("wait longer") == true) { "A refused deletion was not told" }
+    check(posting.delete(board, 990, 991, false) == null) { "The post was not deleted" }
+
+    // Unfinished posts and sign-ins survive a restart, and the latter cannot be read from the file.
+    form.insert("Unfinished")
+    posting.saveDraft(form)
+    form.comment = androidx.compose.ui.text.input.TextFieldValue()
+    posting.saveDraft(form)
+    val saved = HashMap<String, String>()
+    val one = Secrets(Options(emptyMap()) { key, value -> saved[key] = value })
+    one.rememberPassword("test", 5, "very secret")
+    check("secrets" in saved && "very secret" !in String(Base64.getDecoder().decode(saved["secrets"]), Charsets.ISO_8859_1)) { "The secret was written as it is" }
+    check(Secrets(Options(saved) { _, _ -> }).password("test", 5) == "very secret") { "The secret could not be read again" }
+
+    // A site of the LynxChan kind, which asks for its captcha only after the first try.
+    val site = kurobaex.sites.Lynxchan("made-up lynx", root)
+    val lynxRules = kurobaex.sites.LynxchanPosting(site, json = false)
+    check(lynxRules.request(kurobaex.sites.Draft(board, 5)).url == "$root/replyThread.js?json=1") { "Wrong address" }
+
+    browser.deleteBookmarks(browser.bookmarks.all)
+    browser.bookmarks.toggleMine("test", 990, 991)
+    browser.closeTab(thread)
+    pages.keys.filter { it.startsWith("/sys") || it.endsWith("/990.json") }.forEach(pages::remove)
+    Chan4.api = realApi
+    Chan4Posting.address = realAddress
+    browser.signIn = true
+    delay(700)
+    if (screenshots) screenshot("signin")
+    browser.signIn = false
+    val newThread = posting.form(home.board, null)
+    newThread.open = true
+    delay(700)
+    if (screenshots) screenshot("newthread")
+    newThread.open = false
+    browser.activate(home)
+    browser.activate(before)
+
+    // The whole way on such a site, added by its address.
+    val file = """{"originalName":"a cat.png","path":"/sample.png","thumb":"/sample.png","mime":"image/png"}"""
+    pages["/boards.js"] = """{"status":"ok","data":{"pageCount":1,"boards":[{"boardUri":"lynx","boardName":"Made-up board"}]}}"""
+    pages["/lynx/1.json"] = """{"pageCount":1,"threads":[{"threadId":100,"markdown":"Hi","files":[$file]}]}"""
+    pages["/lynx/res/100.json"] = """{"threadId":100,"markdown":"Hi","posts":[]}"""
+    pages["/blockBypass.js"] = """{"status":"ok","data":{"valid":true,"mode":1}}"""
+    browser.addSite(root)?.let { error("The site was not added: $it") }
+    until("its boards") { browser.boards.items.map { it.code } == listOf("lynx") }
+    val lynx = browser.boards.items[0]
+    browser.openThread(lynx, 100)
+    val other = browser.activeTab!!
+    until("its thread") { other.posts.items.size == 1 }
+    val second = posting.form(lynx, 100)
+    second.open = true
+    second.insert("Hello")
+    answer("/replyThread.js", """{"status":"error","data":"Expired captcha."}""", """{"status":"ok","data":101}""")
+    answer("/solveCaptcha.js", """{"status":"ok"}""")
+    posting.send(second)
+    until("the letters") { second.challenge is Challenge.Letters }
+    delay(500)
+    if (screenshots) screenshot("letters")
+    posting.solve(second, second.challenge as Challenge.Letters, "abcdef")
+    until("the second post to be out") { !second.sending && !second.open }
+    check(received.last { it.first == "/replyThread.js" }.second.contains("0123456789abcdef01234567")) { "The captcha was not sent along" }
+    browser.deleteBookmarks(browser.bookmarks.all)
+    browser.closeTab(other)
+    browser.sites.choose(browser.sites.all.first())
+    browser.sites.all.filter(browser.sites::isCustom).forEach(browser.sites::remove)
+    listOf("/boards.js", "/lynx/1.json", "/lynx/res/100.json", "/blockBypass.js").forEach(pages::remove)
+    browser.activate(home)
+    browser.activate(before)
+    println("Smoke: posting ok")
 }

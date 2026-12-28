@@ -253,6 +253,11 @@ private fun SettingsPane(
             )
         }
 
+        Text("Posting", color = Color(theme.accent))
+        OutlinedTextField(browser.options.defaultName.value, { browser.options.defaultName.value = it }, label = { Text("Default post name") }, singleLine = true)
+        OptionItem("Bookmark threads you post in", browser.options.bookmarkOwn)
+        Button(onClick = { browser.signIn = true }) { Text("Sign in with a 4chan Pass or a 2ch passcode") }
+
         Text("Links and pictures in posts", color = Color(theme.accent))
         Column {
             OptionItem("Show titles and lengths of YouTube links", browser.options.youtubeTitles)

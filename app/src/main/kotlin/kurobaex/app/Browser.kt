@@ -59,6 +59,7 @@ import kurobaex.sites.readBoardList
 import kurobaex.sites.siteOf
 import kurobaex.sites.WebLink
 import kurobaex.sites.mergePosts
+import kurobaex.sites.posting
 import kurobaex.sites.parseIdentifier
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -89,7 +90,7 @@ private class SavedBoardList(val time: Long, val boards: List<Board>)
 
 /** Boards saved by versions before 0.10 have no site. */
 @Suppress("USELESS_ELVIS")
-private fun Board.repaired() = Board(code, title, workSafe, customSpoilers, site ?: FOURCHAN)
+private fun Board.repaired() = copy(site = site ?: FOURCHAN)
 
 /** What the last run left in the download tables. */
 class DownloadStore(val dao: DownloadDao, val files: List<DownloadEntity>, val threads: List<SavedThreadEntity>)
@@ -106,7 +107,11 @@ class Browser(
     private val save: (String, String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
-    val session = SiteSession()
+    private val secrets = Secrets(options)
+    val session = SiteSession().apply {
+        restore(secrets.cookies)
+        onLasting = { secrets.cookies = it }
+    }
     private val media = MediaCache(File(dataFolder, "media-cache")) { options.cacheMegabytes.value * 1024L * 1024 }
 
     private val sound = SoundState(options)
@@ -1057,6 +1062,42 @@ class Browser(
 
     fun forgetMedia(url: String) = media.remove(url)
 
+    // ---- posting
+
+    val posting = Posting(scope, options, File(dataFolder, "attachments"), session, secrets, ::client) { form, thread, post ->
+        bookmarks.toggleMine(form.board.key, thread, post)
+        if (form.thread == null) openThread(form.board, thread)
+        val tab = tabs.firstOrNull { it.board.key == form.board.key && it.number == thread }
+        if (tab != null && form.thread != null) reloadThread(tab)
+        if (options.bookmarkOwn.on && bookmarks.find(form.board.key, thread) == null) {
+            val first = tab?.posts?.items?.firstOrNull()
+            toggleBookmark(form.board.key, thread, first?.let(::threadTitle) ?: tab?.title ?: "No.$thread", first?.image?.thumbnailUrl, first)
+        }
+    }
+
+    /** The form for a new thread is open on this board. */
+    var signIn by mutableStateOf(false)
+
+    fun canPost(board: Board) = board.chan.posting != null
+
+    /** Opens the form of a thread and quotes a post in it. */
+    fun quote(tab: ThreadTab, post: Post, withText: Boolean) {
+        val form = posting.form(tab.board, tab.number)
+        form.open = true
+        val start = form.comment.selection.min.let { if (it > 0 && form.comment.text[it - 1] != '\n') "\n" else "" }
+        val text = if (withText) post.text.trim().lines().filter { it.isNotBlank() }.joinToString("") { ">$it\n" } else ""
+        form.insert("$start>>${post.number}\n$text")
+    }
+
+    /** What the person should be told after asking to delete a post. */
+    fun deletePost(tab: ThreadTab, post: Long, onlyFile: Boolean) {
+        scope.launch {
+            val problem = posting.delete(tab.board, tab.number, post, onlyFile)
+            notice = Notice(problem?.let { "The post was not deleted: $it" } ?: if (onlyFile) "The file was deleted." else "The post was deleted.")
+            if (problem == null) reloadThread(tab)
+        }
+    }
+
     // ---- downloads
 
     private var storedSaveOptions by mutableStateOf(
@@ -1089,6 +1130,7 @@ class Browser(
 
     /** Esc: closes the newest download dialog. Null when none is open. */
     fun closeDownloadDialog(): Boolean = when {
+        signIn -> true.also { signIn = false }
         showCombined || showThirdEye || showThemes -> true.also {
             showCombined = false
             showThirdEye = false
@@ -1110,7 +1152,7 @@ class Browser(
     }
     var showThirdEye by mutableStateOf(false)
     var showThemes by mutableStateOf(false)
-    val downloadDialogOpen get() = showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
+    val downloadDialogOpen get() = signIn || showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
 
     val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
         val http = client()
@@ -1177,10 +1219,10 @@ class Browser(
     }
 
     /** Opens the browser window. The person passes the check there, then the page is loaded again. */
-    fun passCheck(url: String, retry: () -> Unit) {
+    fun passCheck(url: String, cookie: String = "cf_clearance", retry: () -> Unit) {
         scope.launch {
             try {
-                if (browserCheck(url, "cf_clearance") != null) retry()
+                if (browserCheck(url, cookie) != null) retry()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -208,12 +208,13 @@ fun CatalogPane(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
             )
         }
-        Content(theme, browser, tab.catalog, { browser.reloadCatalog(tab) }) {
+        Column(Modifier.weight(1f)) { Content(theme, browser, tab.catalog, { browser.reloadCatalog(tab) }) {
             if (threads.isEmpty() && !tab.search.isNullOrBlank()) {
                 Text("Nothing found for \"${tab.search}\"", Modifier.padding(16.dp), color = Color(theme.textHint))
             }
             key(tab) { Catalog(theme, browser, tab, threads, view) { browser.openThread(it.owner ?: board, it.number) } }
-        }
+        } }
+        if (browser.canPost(board)) ReplyPane(theme, browser, browser.posting.form(board, null))
     }
 }
 
@@ -315,6 +316,10 @@ private fun CatalogBar(
         onBack = { browser.choosingBoard = true },
     ) {
         IconAction("search", "Search this board", tint) { tab.search = if (tab.search == null) "" else null }
+        if (browser.canPost(tab.board)) {
+            val form = browser.posting.form(tab.board, null)
+            IconAction("reply", "New thread", if (form.isEmpty) tint else Color(theme.accent)) { form.open = !form.open }
+        }
         IconAction("reload", "Refresh", tint) { browser.reloadCatalog(tab) }
         Box {
             IconAction("more", "More", tint) { menu = true }
@@ -480,7 +485,7 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
         if (tab.search != null) ThreadSearch(theme, tab)
         key(tab) {
             val posts = tab.posts.items
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column {
                     // Once posts are on screen, loading and problems are told at the end of the list instead.
                     if (posts.isEmpty() || tab.posts.checkUrl != null) {
@@ -521,6 +526,7 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
                 }
             }
         }
+        if (browser.canPost(tab.board)) ReplyPane(theme, browser, browser.posting.form(tab.board, tab.number))
     }
 }
 
@@ -542,6 +548,10 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
         ) { browser.toggleBookmark(tab) }
         IconAction("album", "All pictures and videos of this thread", tint) { browser.openAlbum(tab) }
         IconAction("search", "Search this thread (Ctrl+F)", tint) { tab.search = if (tab.search == null) "" else null }
+        if (browser.canPost(tab.board)) {
+            val form = browser.posting.form(tab.board, tab.number)
+            IconAction("reply", "Reply", if (form.isEmpty) tint else Color(theme.accent)) { form.open = !form.open }
+        }
         IconAction("reload", "Refresh this thread", tint) { browser.reloadThread(tab) }
         Box {
             IconAction("more", "More", tint) { menu = true }
@@ -552,7 +562,8 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
                     action()
                 }) { Text(title, fontSize = 14.sp) }
 
-                MissingItem("Reply")
+                if (browser.canPost(tab.board)) Entry("Reply") { browser.posting.form(tab.board, tab.number).open = true }
+                else MissingItem("Reply", "not possible on this site from here")
                 Entry("Thread scrollbar highlights") { showMarks = true }
                 val kept = browser.savedThreads.find(tab.board.key, tab.number)
                 if (kept?.state == ThreadStatus.RUNNING) Entry("Stop thread download") { browser.savedThreads.stop(kept) }
@@ -805,7 +816,7 @@ fun <T> Content(
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Could not load: $it", Modifier.weight(1f), color = Color(theme.error))
             state.checkUrl?.let { url ->
-                TextButton(onClick = { browser.passCheck(url, retry) }) { Text("Open browser check") }
+                TextButton(onClick = { browser.passCheck(url, retry = retry) }) { Text("Open browser check") }
             }
             TextButton(onClick = retry) { Text("Retry") }
         }

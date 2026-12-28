@@ -92,7 +92,7 @@ fun ArchiveDialogs(theme: KurobaTheme, browser: Browser) {
                 if (notice.checkUrl != null) {
                     TextButton(onClick = {
                         browser.notice = null
-                        browser.passCheck(notice.checkUrl, notice.retry)
+                        browser.passCheck(notice.checkUrl, retry = notice.retry)
                     }) { Text("Open browser check") }
                 }
                 TextButton(onClick = { browser.notice = null }) { Text("Close") }

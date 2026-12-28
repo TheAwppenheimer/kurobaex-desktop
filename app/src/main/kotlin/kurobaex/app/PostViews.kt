@@ -52,7 +52,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Archive
 import kurobaex.sites.Board
+import kurobaex.sites.Chan4
+import kurobaex.sites.Chan4Posting
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
@@ -119,6 +122,17 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
                     browser.bookmarks.toggleMine(tab.board.key, tab.number, post.number)
                 },
                 // The first post is hidden from the catalog, together with its thread.
+                ContextMenuItem("Quote") { browser.quote(tab, post, withText = false) }.takeIf { browser.canPost(tab.board) },
+                ContextMenuItem("Quote text") { browser.quote(tab, post, withText = true) }.takeIf { browser.canPost(tab.board) },
+                ContextMenuItem("Delete my post") { browser.deletePost(tab, post.number, onlyFile = false) }.takeIf { isMine && browser.posting.canDelete(tab.board, post.number) },
+                ContextMenuItem("Delete only the file of my post") { browser.deletePost(tab, post.number, onlyFile = true) }
+                    .takeIf { isMine && post.image != null && browser.posting.canDelete(tab.board, post.number) },
+                ContextMenuItem("Report (opens in your web browser)") {
+                    val chan = tab.board.chan
+                    browser.openWebsite(
+                        if (chan is Chan4) "${Chan4Posting.address}/${tab.board.code}/imgboard.php?mode=report&no=${post.number}" else chan.postPage(tab.board.code, tab.number, post.number),
+                    )
+                }.takeIf { tab.board.chan !is Archive },
                 ContextMenuItem("Show the whole reply chain") { tab.showPosts(replyChain(post.number, tab.replies).toList()) }
                     .takeIf { tab.replies[post.number] != null || post.spans.any { it.target is PostLink } },
                 ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
@@ -354,7 +368,10 @@ private fun Details(theme: KurobaTheme, browser: Browser, post: Post, inCatalog:
         poster.capcode?.let { withStyle(SpanStyle(color = Color(theme.accent), fontWeight = FontWeight.Bold)) { append("$it ") } }
         val place = tab?.posts?.items?.indexOfFirst { it.number == post.number } ?: -1
         if (place >= 0) append("#${place + 1}, ")
-        append("No.${post.number}  ")
+        // As in KurobaEx, a click on the number quotes the post.
+        if (tab == null || !browser.canPost(tab.board)) append("No.${post.number}")
+        else withLink(LinkAnnotation.Clickable("quote", TextLinkStyles(SpanStyle(color = Color(theme.textHint)))) { browser.quote(tab, post, withText = false) }) { append("No.${post.number}") }
+        append("  ")
         append(if (options.fullDate.on) timeFormat.format(Instant.ofEpochSecond(post.unixSeconds)) else timeAgo(post.unixSeconds))
         if (inCatalog) append("  R: ${post.replies}  I: ${post.imageCount}")
         append(flags(post))

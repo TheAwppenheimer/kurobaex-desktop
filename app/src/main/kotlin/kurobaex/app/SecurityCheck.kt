@@ -10,6 +10,7 @@ import kurobaex.sites.Sites
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.File
@@ -18,8 +19,34 @@ import java.io.IOException
 /** Thrown when a site wants the person to pass a check in a real browser. Not [certain] when it only sent a web page instead of data. */
 class BrowserCheckNeeded(val url: String, val certain: Boolean = true) : IOException("This site asks for a browser check.")
 
-/** Cookies from the browser window. Kept in memory only, and gone when the app closes. */
+/** Cookies that sign the person in or prove that a site knows them. They are worth keeping over a restart. */
+private val lasting = setOf("4chan_pass", "pass_id", "pass_enabled", "passcode_auth", "usercode_auth", "bypass", "extraCookie")
+
+/** Cookies from the sites and the browser window. Kept in memory only, except the [lasting] ones. */
 class SiteSession : CookieJar, Interceptor {
+    /** Called with the lasting cookies when one of them changes. */
+    var onLasting: (List<String>) -> Unit = {}
+
+    @Synchronized
+    fun restore(lines: List<String>) {
+        for (line in lines) {
+            val (address, text) = line.split(' ', limit = 2).takeIf { it.size == 2 } ?: continue
+            address.toHttpUrlOrNull()?.let { Cookie.parse(it, text) }?.let(cookies::add)
+        }
+    }
+
+    @Synchronized
+    fun cookie(host: String, name: String): String? =
+        cookies.lastOrNull { it.name == name && it.expiresAt > System.currentTimeMillis() && (it.domain == host || host.endsWith(".${it.domain}") || it.domain.endsWith(".$host")) }?.value
+
+    @Synchronized
+    fun forget(host: String, names: Set<String>) {
+        cookies.removeAll { it.name in names && (it.domain == host || it.domain.endsWith(".$host")) }
+        tell()
+    }
+
+    private fun tell() = onLasting(cookies.filter { it.name in lasting && it.persistent }.map { "https://${it.domain}/ $it" })
+
     private val cookies = mutableListOf<Cookie>()
     private val userAgents = mutableMapOf<String, String>()
 
@@ -37,6 +64,7 @@ class SiteSession : CookieJar, Interceptor {
     private fun put(cookie: Cookie) {
         cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
         cookies.add(cookie)
+        if (cookie.name in lasting) tell()
     }
 
     // A site ties a passed check to the browser that passed it, so that site gets the same browser name.
