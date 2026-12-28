@@ -414,6 +414,7 @@ private fun Catalog(
     val size = browser.options.thumbnails.value
     val cell = (160 * size / 175).coerceAtLeast(130).dp
     val more = tab.page < tab.pages
+    val columns = browser.options.catalogColumns.value
     val cardHeight = (170 + 130 * size / 100).dp
     when (view) {
         CatalogView.LIST ->
@@ -422,7 +423,7 @@ private fun Catalog(
             }
         CatalogView.GRID -> Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                GridCells.Adaptive(cell), Modifier.fillMaxSize().padding(end = 10.dp).dragToScroll(tab.gridState), tab.gridState,
+                if (columns == 0) GridCells.Adaptive(cell) else GridCells.Fixed(columns), Modifier.fillMaxSize().padding(end = 10.dp).dragToScroll(tab.gridState), tab.gridState,
                 PaddingValues(6.dp), verticalArrangement = gap, horizontalArrangement = gap,
             ) {
                 items(threads) {
@@ -438,7 +439,7 @@ private fun Catalog(
         }
         // Compose has no scrollbar for this layout; the mouse wheel works.
         CatalogView.STAGGER -> LazyVerticalStaggeredGrid(
-            StaggeredGridCells.Adaptive(cell), Modifier.fillMaxSize().dragToScroll(tab.staggeredState), tab.staggeredState,
+            if (columns == 0) StaggeredGridCells.Adaptive(cell) else StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize().dragToScroll(tab.staggeredState), tab.staggeredState,
             contentPadding = PaddingValues(6.dp), verticalItemSpacing = 6.dp, horizontalArrangement = gap,
         ) {
             items(threads) {
@@ -498,7 +499,7 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
                         footer = if (posts.isEmpty()) null else ({ ThreadStatus(theme, browser, tab) }),
                         overText = true,
                         // A removed post takes no room but keeps its place, which others count on.
-                        leaveOut = { tab.hidden[it.number] == false },
+                        leaveOut = { tab.hidden[it.number] == false || (tab.onlyFound && !tab.search.isNullOrBlank() && it.number !in tab.foundNumbers) },
                         marks = threadMarks(theme, browser, tab),
                     ) { ThreadPost(theme, browser, tab, it, isFound = found != null && posts.getOrNull(found) === it) }
                 }
@@ -630,6 +631,7 @@ private fun ThreadSearch(theme: KurobaTheme, tab: ThreadTab) {
             if (text.isBlank()) "" else "${if (tab.found.isEmpty()) 0 else tab.foundPlace + 1}/${tab.found.size}",
             Modifier.padding(horizontal = 10.dp), color = Color(theme.textSecondary),
         )
+        TextButton(onClick = { tab.onlyFound = !tab.onlyFound }) { Text(if (tab.onlyFound) "All posts" else "Only these") }
         IconAction("up", "Previous (Shift+Enter)", Color(theme.textPrimary)) { tab.moveFound(-1) }
         IconAction("down", "Next (Enter)", Color(theme.textPrimary)) { tab.moveFound(1) }
         IconAction("clear", "Close the search", Color(theme.textPrimary)) { tab.search = null }

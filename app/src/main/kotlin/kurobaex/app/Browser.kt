@@ -34,6 +34,7 @@ import kurobaex.sites.Board
 import kurobaex.sites.BoardLink
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
+import kurobaex.sites.Chan4Search
 import kurobaex.sites.FilterPart
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.PostFilter
@@ -795,6 +796,13 @@ class Browser(
                 val filter = filters.set().watches(key, thread) ?: continue
                 if (!handled.add("$key/${thread.number}") || bookmarks.find(key, thread.number) != null) continue
                 bookmarks.toggle(key, thread.number, threadTitle(thread), thread.image?.thumbnailUrl, thread)
+                if (options.groupWatched.on) {
+                    // A group for each filter, named after its note or pattern.
+                    val name = filter.note.ifBlank { filter.pattern }.take(40).trim()
+                    val group = bookmarks.groups.firstOrNull { it.name.equals(name, true) } ?: bookmarks.createGroup(name)
+                    val entry = bookmarks.find(key, thread.number)
+                    if (group != null && entry != null) bookmarks.moveTo(listOf(entry), group.id)
+                }
                 if (filter.notify) bookmarks.find(key, thread.number)?.let(told::add)
             }
         }
@@ -919,7 +927,7 @@ class Browser(
                 askArchive(ArchiveWish(board, null, target.post, guess = tab.number.takeIf { board.key == tab.board.key }))
             }
             is BoardLink -> openBoard(boardByCode(boardKey(target.site ?: tab.board.site, target.board)))
-            is WebLink -> openWebsite(target.url)
+            is WebLink -> if (options.askLinks.on) linkToOpen = target.url else openWebsite(target.url)
         }
     }
 
@@ -976,9 +984,11 @@ class Browser(
     fun searchArchive(tab: BoardTab, more: Boolean) {
         val search = tab.archiveSearch ?: return
         if (search.text.isBlank() && search.subject.isBlank()) return
-        val archive = if (more) search.board?.chan as? Archive ?: return else search.archive
-        sites.turnOn(archive)
-        val board = boardByCode(boardKey(archive.name, tab.board.code))
+        val archive = if (more) search.used ?: return else search.archive
+        val living = archive === Chan4Search
+        if (!living) sites.turnOn(archive)
+        val board = boardByCode(boardKey(if (living) FOURCHAN else archive.name, tab.board.code))
+        search.used = archive
         if (!more) {
             search.page = 0
             search.board = board
@@ -1085,6 +1095,9 @@ class Browser(
 
     /** The form for a new thread is open on this board. */
     var signIn by mutableStateOf(false)
+
+    /** A web address waiting for a yes before it is opened. */
+    var linkToOpen by mutableStateOf<String?>(null)
     var about by mutableStateOf<AboutPage?>(null)
 
     fun canPost(board: Board) = board.chan.posting != null
@@ -1139,6 +1152,7 @@ class Browser(
 
     /** Esc: closes the newest download dialog. Null when none is open. */
     fun closeDownloadDialog(): Boolean = when {
+        linkToOpen != null -> true.also { linkToOpen = null }
         about != null -> true.also { about = null }
         signIn -> true.also { signIn = false }
         showCombined || showThirdEye || showThemes -> true.also {
@@ -1162,7 +1176,7 @@ class Browser(
     }
     var showThirdEye by mutableStateOf(false)
     var showThemes by mutableStateOf(false)
-    val downloadDialogOpen get() = about != null || signIn || showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
+    val downloadDialogOpen get() = linkToOpen != null || about != null || signIn || showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
 
     val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
         val http = client()

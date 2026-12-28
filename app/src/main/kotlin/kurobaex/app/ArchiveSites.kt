@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Archive
 import kurobaex.sites.Board
+import kurobaex.sites.Chan4Search
 import kurobaex.sites.Post
 import kurobaex.sites.Sites
 
@@ -54,13 +55,17 @@ class ArchiveSearch(code: String, start: String?) {
     /** The board of the archive that the results came from, or null before the first search. */
     var board by mutableStateOf<Board?>(null)
     var page = 0
+
+    /** Where the results on screen came from. */
+    var used: Archive? = null
     var hasMore by mutableStateOf(false)
     var note by mutableStateOf<String?>(null)
     var job: Job? = null
     val listState = LazyListState()
 }
 
-fun searchableArchives(code: String) = Sites.all.filterIsInstance<Archive>().filter { code in it.searchable }
+/** 4chan's own search comes first; the archives also know what is gone. */
+fun searchableArchives(code: String): List<Archive> = listOf(Chan4Search).filter { code in it.boardCodes } + Sites.all.filterIsInstance<Archive>().filter { code in it.searchable }
 
 @Composable
 fun ArchiveDialogs(theme: KurobaTheme, browser: Browser) {

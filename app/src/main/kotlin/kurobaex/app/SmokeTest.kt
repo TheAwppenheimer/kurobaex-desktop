@@ -168,6 +168,7 @@ suspend fun runSmokeTest(
         checkExtras(browser, tab, board, root, pages, screenshots)
         checkPosting(browser, tab, board, root, pages, samples, screenshots)
         checkBackupAndNetwork(browser, root, screenshots)
+        checkLastOptions(browser, tab, board, root, pages, window, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -1096,4 +1097,66 @@ private suspend fun checkBackupAndNetwork(browser: Browser, root: String, screen
     }
     browser.proxies.all = emptyList()
     println("Smoke: backup and proxies ok")
+}
+
+/** The viewer's pulls and paging, the search through living threads, and the options for how posts look. */
+private suspend fun checkLastOptions(
+    browser: Browser, tab: ThreadTab, board: Board, root: String, pages: MutableMap<String, String>, window: Window, screenshots: Boolean,
+) {
+    val area = window.bounds
+    fun at(x: Double, y: Double) = Point((area.x + area.width * x).toInt(), (area.y + area.height * y).toInt())
+    val folder = Files.createTempDirectory("kurobaex-pulls").toFile()
+    browser.saveOptions = browser.saveOptions.copy(root = folder.path)
+    val items = (1..3).map { MediaItem(PostImage("pull $it", "png", "", "$root/files/pull$it.png", false, 39_000, 640, 480), board, 100L, 0) }
+    browser.showMedia(items, 0, tab)
+    val viewer = browser.viewer!!
+    until("the picture to pull") { viewer.ready[0] == true }
+    delay(300)
+    dragMouse(at(0.5, 0.35), at(0.5, 0.75))
+    until("a pull down to save the file") { folder.list().orEmpty().toList() == listOf("pull 1.png") }
+    check(viewer.index == 0 && browser.viewer == viewer) { "A pull down did more than saving" }
+    viewer.autoSwipe = true
+    until("the automatic paging") { viewer.index == 2 }
+    viewer.autoSwipe = false
+    delay(300)
+    dragMouse(at(0.5, 0.7), at(0.5, 0.3))
+    until("a pull up to close the viewer") { browser.viewer == null }
+    browser.downloads.clearFinished()
+
+    val options = browser.options
+    options.picturesRight.on = true
+    options.textSize.value = 130
+    delay(700)
+    if (screenshots) screenshot("picturesright")
+    options.textSize.value = 100
+    options.picturesRight.on = false
+    options.textOnly.on = true
+    delay(700)
+    if (screenshots) screenshot("textonly")
+    options.textOnly.on = false
+    tab.search = "third"
+    tab.onlyFound = true
+    until("only what was found to be left") { tab.listState.layoutInfo.visibleItemsInfo.count { it.size > 2 } <= 2 && tab.foundNumbers == setOf(103L) }
+    tab.onlyFound = false
+    tab.search = null
+
+    val realSearch = kurobaex.sites.Chan4Search.address
+    kurobaex.sites.Chan4Search.address = "$root/find"
+    pages["/find/"] = """<div class="thread"><div class="postContainer" id="pc105"><a href="//boards.4chan.org/g/thread/100#p105">No.</a><blockquote class="postMessage">A living cat</blockquote></div></div>"""
+    val home = browser.activeBoard!!
+    browser.openBoard(Board("g", "Technology", true, -1))
+    val catalog = browser.activeBoard!!
+    browser.openArchiveSearch(catalog)
+    val search = catalog.archiveSearch!!
+    search.archive = search.archives.first()
+    search.text = "cat"
+    browser.searchArchive(catalog, more = false)
+    until("the living threads") { search.results.items.map { it.number to it.thread } == listOf(105L to 100L) && search.board?.key == "g" }
+    delay(500)
+    if (screenshots) screenshot("livingsearch")
+    pages.remove("/find/")
+    kurobaex.sites.Chan4Search.address = realSearch
+    browser.closeBoard(catalog)
+    browser.activate(home)
+    println("Smoke: pulls, paging, look of posts and living search ok")
 }

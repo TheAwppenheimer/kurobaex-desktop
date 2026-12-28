@@ -264,7 +264,7 @@ fun main(args: Array<String>) {
 
             val density = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(density.density * browser.options.zoom.value / 100f, density.fontScale),
+                LocalDensity provides Density(density.density * browser.options.zoom.value / 100f, density.fontScale * browser.options.textSize.value / 100f),
             ) {
                 MainScreen(
                     catalogView = catalogView,

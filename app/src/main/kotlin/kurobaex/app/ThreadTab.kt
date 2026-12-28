@@ -121,6 +121,10 @@ class ThreadTab(
     var found by mutableStateOf<List<Int>>(emptyList())
     var foundPlace by mutableStateOf(0)
 
+    /** KurobaEx's filter mode of the search: everything else is left out. */
+    var onlyFound by mutableStateOf(false)
+    val foundNumbers: Set<Long> by derivedStateOf { found.mapNotNullTo(HashSet()) { posts.items.getOrNull(it)?.number } }
+
     val canRefresh: Boolean
         get() = !gone && posts.items.firstOrNull().let { it == null || !(it.closed || it.archived || it.deleted) }
 

@@ -240,13 +240,15 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
             Modifier.weight(1f).padding(10.dp).alpha(if (post.deleted) 0.55f else 1f),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val single = post.images.size < 2
-            if (single) PostThumbnail(browser, tab.board, tab, post.image, tab.posts.items, thumbnailSize(browser, post.image))
+            val single = post.images.size < 2 || browser.options.firstFileOnly.on
+            val picture = @Composable { if (single) PostThumbnail(browser, tab.board, tab, post.image, tab.posts.items, thumbnailSize(browser, post.image)) }
+            if (!browser.options.picturesRight.on) picture()
             Column(Modifier.weight(1f)) {
                 SelectionContainer {
                     Column {
                         Subject(theme, post, tab.search)
                         Details(theme, browser, post, inCatalog = false, tab, isMine = post.number in mine)
+                        if (single && post.images.size > 1) Text("${post.images.size} files; the viewer shows them all", color = Color(theme.textHint), fontSize = 12.sp)
                         if (single && browser.options.fileInfo.on) post.image?.let { image ->
                             val info = buildAnnotatedString {
                                 withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(image.fileName) }
@@ -275,9 +277,9 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
                         var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
                         val titles = post.spans.mapNotNull { span -> (span.target as? WebLink)?.url?.let { url -> browser.linkTitles.of(url)?.let { url to it } } }.toMap()
                         LaunchedEffect(post) { post.spans.forEach { span -> (span.target as? WebLink)?.let { browser.linkTitles.look(it.url) } } }
-                        val text = remember(post, theme, revealed, tab.search, mine, titles) {
+                        val text = remember(post, theme, revealed, tab.search, mine, titles, browser.options.linkWithTitle.on) {
                             commentText(
-                                theme, post.spans.map { span -> titles[(span.target as? WebLink)?.url]?.let { span.copy(text = it) } ?: span }, tab.number, revealed, mine,
+                                theme, post.spans.map { span -> titles[(span.target as? WebLink)?.url]?.let { span.copy(text = if (browser.options.linkWithTitle.on) "${span.text} $it" else it) } ?: span }, tab.number, revealed, mine,
                                 onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
                                 onLink = { browser.follow(tab, it) },
                             ).withFound(theme, tab.search)
@@ -294,6 +296,7 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
                     )
                 }
             }
+            if (browser.options.picturesRight.on) picture()
         }
     }
 }
@@ -512,7 +515,7 @@ private fun PostThumbnail(
     all: List<Post>,
     modifier: Modifier,
 ) {
-    if (image == null) return
+    if (image == null || browser.options.textOnly.on) return
     val bitmap by produceState<ImageBitmap?>(null, image.thumbnailUrl) {
         value = null
         value = browser.thumbnail(image.thumbnailUrl)

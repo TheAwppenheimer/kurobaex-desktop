@@ -173,7 +173,9 @@ class Posting(
             folder.mkdirs()
             File(folder, "${UUID.randomUUID()}.${source.extension.filter(Char::isLetterOrDigit)}").also { source.copyTo(it) }
         }
-        form.files.add(Attachment(copy, safeFileName(name.substringBeforeLast('.'), name.substringAfterLast('.', ""))))
+        // A name with a sound in it means something, so it stays.
+        val title = if (options.randomNames.on && "[sound=" !in name) "${Random.nextLong(1_000_000_000_000, 9_999_999_999_999)}" else name.substringBeforeLast('.')
+        form.files.add(Attachment(copy, safeFileName(title, name.substringAfterLast('.', ""))))
         saveDraft(form)
     }
 

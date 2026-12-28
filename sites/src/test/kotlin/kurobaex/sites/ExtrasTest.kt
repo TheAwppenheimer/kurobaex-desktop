@@ -54,4 +54,22 @@ class ExtrasTest {
         assertEquals(setOf(1L, 2L, 3L, 4L), replyChain(3, replies))
         assertEquals(setOf(7L), replyChain(7, replies))
     }
+
+    @Test
+    fun searchOfLivingThreads() {
+        assertEquals("https://find.4chan.org/?q=a+cat&b=g&o=10", Chan4Search.searchUrl("g", "a cat", "", 2))
+        val page = """<html><body><form><div class="board"><div class="thread" id="t100">
+            <div class="postContainer opContainer" id="pc100"><div class="post op"><div class="file"><div class="fileText">File: <a href="//i.4cdn.org/g/5.png" title="a cat.png">a c...</a></div>
+            <a class="fileThumb" href="//i.4cdn.org/g/5.png"><img src="//i.4cdn.org/g/5s.jpg"></a></div>
+            <div class="postInfo desktop"><span class="subject">Cats</span><span class="nameBlock"><span class="name">Me</span></span><span class="dateTime postNum" data-utc="1700000000"><a href="//boards.4chan.org/g/thread/100">No.</a></span></div>
+            <blockquote class="postMessage">First</blockquote></div></div>
+            <div class="postContainer replyContainer" id="pc105"><div class="post reply"><span class="name">You</span><a href="//boards.4chan.org/g/thread/100#p105">No.</a><blockquote class="postMessage">a <b>cat</b></blockquote></div></div>
+            </div></div></form><div class="mPagelist mobile"><div class="pages">[<a href="?q=x&o=0">1</a>] [<a href="?q=x&o=10">2</a>]</div></div></body></html>"""
+        val found = Chan4Search.readSearch(page.reader(), Board("g", "", true, -1), 1)
+        assertEquals(listOf(100L to 100L, 105L to 100L), found.posts.map { it.number to it.thread })
+        assertEquals(listOf("Cats", "https://i.4cdn.org/g/5.png", "https://i.4cdn.org/g/5s.jpg", "a cat"), found.posts[0].let { listOf(it.subject, it.image!!.imageUrl, it.image!!.thumbnailUrl, it.image!!.fileName) })
+        assertEquals("a cat", found.posts[1].text)
+        assertEquals(true, found.hasMore)
+        assertEquals(false, Chan4Search.readSearch(page.reader(), Board("g", "", true, -1), 2).hasMore)
+    }
 }

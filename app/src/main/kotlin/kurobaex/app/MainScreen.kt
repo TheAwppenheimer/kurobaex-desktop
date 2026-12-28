@@ -217,6 +217,13 @@ private fun SettingsPane(
         }
         AmountSlider("Thumbnail size", browser.options.thumbnails)
         AmountSlider("Size of everything", browser.options.zoom)
+        AmountSlider("Text size", browser.options.textSize)
+        AmountSlider("Catalog columns (0: as many as fit)", browser.options.catalogColumns, "", 1)
+        Column {
+            OptionItem("Text-only mode (no pictures in boards and threads)", browser.options.textOnly)
+            OptionItem("Pictures of posts on the right", browser.options.picturesRight)
+            OptionItem("Show only the first file of posts with several", browser.options.firstFileOnly)
+        }
         OptionItem("Drag with the mouse to scroll, as on a touch screen", browser.options.dragToScroll)
 
         Text("Threads", color = Color(theme.accent))
@@ -249,7 +256,10 @@ private fun SettingsPane(
 
         Text("Posting", color = Color(theme.accent))
         OutlinedTextField(browser.options.defaultName.value, { browser.options.defaultName.value = it }, label = { Text("Default post name") }, singleLine = true)
-        OptionItem("Bookmark threads you post in", browser.options.bookmarkOwn)
+        Column {
+            OptionItem("Bookmark threads you post in", browser.options.bookmarkOwn)
+            OptionItem("Always randomize the names of attached files", browser.options.randomNames)
+        }
         Button(onClick = { browser.signIn = true }) { Text("Sign in with a 4chan Pass or a 2ch passcode") }
 
         Text("Links and pictures in posts", color = Color(theme.accent))
@@ -257,12 +267,15 @@ private fun SettingsPane(
             OptionItem("Show titles and lengths of YouTube links", browser.options.youtubeTitles)
             OptionItem("Show titles and lengths of SoundCloud links", browser.options.soundcloudTitles)
             OptionItem("Show titles and lengths of Streamable links", browser.options.streamableTitles)
+            OptionItem("Show the link along with its title", browser.options.linkWithTitle)
+            OptionItem("Ask before opening links", browser.options.askLinks)
         }
         Button(onClick = { browser.showThirdEye = true }) { Text("Third eye settings (${if (browser.thirdEye.on) "on" else "off"})") }
 
         Text("Filters", color = Color(theme.accent))
         Button(onClick = { browser.showFilters = true }) { Text("Filters (${browser.filters.all.size})") }
         OptionItem("Bookmark new threads that match a watch filter", browser.options.watchFilters)
+        OptionItem("Put them in a bookmark group for each filter", browser.options.groupWatched)
         AmountSlider("Check the catalogs every", browser.options.filterMinutes, " min", 5)
 
         Text("Bookmarks", color = Color(theme.accent))

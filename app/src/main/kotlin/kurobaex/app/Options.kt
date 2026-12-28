@@ -93,6 +93,16 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val defaultName = Words("post-default-name", "", this)
     val bookmarkOwn = option("post-bookmark-thread", true)
 
+    val textSize = Amount("text-percent", 100, 60..200, this)
+    val catalogColumns = Amount("catalog-columns", 0, 0..12, this)
+    val textOnly = option("text-only", false)
+    val picturesRight = option("pictures-right", false)
+    val firstFileOnly = option("first-file-only", false)
+    val askLinks = option("ask-links", false)
+    val linkWithTitle = option("titles-with-link", false)
+    val randomNames = option("post-random-names", false)
+    val groupWatched = option("watch-filter-groups", false)
+
     val markMine = option("scrollbar-mine", true)
     val markReplies = option("scrollbar-replies", true)
     val markCrossThread = option("scrollbar-cross-thread", false)

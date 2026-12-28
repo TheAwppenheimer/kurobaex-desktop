@@ -322,6 +322,19 @@ fun DownloadDialogs(theme: KurobaTheme, browser: Browser, themes: ThemeStore) {
         if (duplicates.isEmpty()) browser.downloads.resolving = false else ResolveDuplicates(theme, browser, duplicates)
     }
     if (browser.showFilters) FiltersDialog(theme, browser) { browser.showFilters = false }
+    browser.linkToOpen?.let { link ->
+        AlertDialog(
+            onDismissRequest = { browser.linkToOpen = null },
+            title = { Text("Open this link in your web browser?") }, text = { Text(link) },
+            confirmButton = {
+                TextButton(onClick = {
+                    browser.linkToOpen = null
+                    browser.openWebsite(link)
+                }) { Text("Open") }
+            },
+            dismissButton = { TextButton(onClick = { browser.linkToOpen = null }) { Text("Do not") } },
+        )
+    }
     browser.about?.let { AboutDialog(theme, browser, it) { browser.about = null } }
     if (browser.signIn) SignInDialog(theme, browser) { browser.signIn = false }
     if (browser.showCombined) CombinedDialog(theme, browser) { browser.showCombined = false }
