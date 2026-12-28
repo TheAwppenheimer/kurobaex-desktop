@@ -4,7 +4,7 @@
 | --- | --- |
 | 1 Research and architecture | Approved 26 Dec 2026 |
 | 2 Foundation | Done 26 Dec 2026 |
-| 3 Browsing | In progress |
+| 3 Browsing | Built 28 Dec 2026; waiting for the user to try it |
 | 4 Media | Waiting |
 | 5 User features | Waiting |
 | 6 Posting | Waiting |
