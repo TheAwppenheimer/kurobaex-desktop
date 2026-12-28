@@ -92,4 +92,20 @@ class OtherSitesTest {
         assertEquals("Endchan /b/", boardLabel(boardKey("Endchan", "b")))
         assertEquals("g" to "4chan", codeOf("g") to siteOf("g"))
     }
+
+    @Test
+    fun postersOfOtherSites() {
+        fun dvach(fields: String) = Dvach.readThread("""{"threads":[{"posts":[{"num":1,$fields}]}]}""".reader(), board("2ch.hk"))[0]
+        val named = dvach(""""email":"mailto:sage","name":"Аноним ID: <span style=\"color:rgb(1,2,3);\">Some Cat</span>","icon":"<img src=\"/flags/JO.png\" title=\"Jordan\">"""")
+        assertNull(named.name)
+        assertEquals(Poster(null, "Some Cat", 0x010203, null, true, listOf(PostIcon("https://2ch.life/flags/JO.png", "Jordan"))), named.poster)
+        assertEquals("adm", dvach(""""trip":"!!%adm%!!"""").poster.capcode)
+        assertEquals("!x", dvach(""""trip":"!x","name":"Someone"""").poster.trip)
+        val vichan = Sites.byName("Leftypol").readThread("""{"posts":[{"no":1,"country":"weed","country_name":"Weed","id":"a1"}]}""".reader(), board("Leftypol"))[0]
+        assertEquals(Poster(id = "a1", icons = listOf(PostIcon("https://leftypol.org/static/flags/weed.png", "Weed"))), vichan.poster)
+        val lynx = Sites.byName("Endchan").readThread(
+            """{"threadId":1,"id":"b2","signedRole":"Root","flag":"/.static/flags/jo.png","flagCode":"-jo","flagName":"Jordan","posts":[]}""".reader(), board("Endchan"),
+        )[0]
+        assertEquals(Poster(id = "b2", capcode = "Root", icons = listOf(PostIcon("https://endchan.net/.static/flags/jo.png", "Jordan"))), lynx.poster)
+    }
 }

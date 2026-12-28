@@ -76,6 +76,14 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val bookmarkGoesWithHistory = option("delete-bookmark-with-history", false)
     val historyGoesWithBookmark = option("delete-history-with-bookmark", false)
 
+    val showAnonymous = option("show-anonymous", false)
+    val hideNames = option("hide-names", false)
+    val hideIds = option("hide-ids", false)
+    val fileInfo = option("post-file-info", true)
+
+    /** KurobaEx shows "5 minutes ago" unless told otherwise. There is more room here. */
+    val fullDate = option("post-full-date", true)
+
     val dragToScroll = option("drag-to-scroll", true)
     val albumGrid = option("album-grid", false)
     val albumDetails = option("album-details", true)

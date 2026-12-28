@@ -70,6 +70,8 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
         return CatalogPage(threads.map { it.copy(board = board.code, thread = it.number) })
     }
 
+    fun countryFlag(code: String) = "https://s.4cdn.org/image/country/${code.lowercase()}.gif"
+
     fun readArchive(source: Reader): List<ArchivedThread> {
         val rows = Jsoup.parse(source.readText()).getElementById("arc-list")?.select("tbody tr").orEmpty()
         return rows.mapNotNull { row ->
@@ -131,6 +133,14 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
         var width = 0
         var height = 0
         var deleted = false
+        var trip: String? = null
+        var id: String? = null
+        var capcode: String? = null
+        var country: String? = null
+        var countryName: String? = null
+        var boardFlag: String? = null
+        var flagName: String? = null
+        var passSince = 0
 
         reader.readFields { key ->
             when (key) {
@@ -156,24 +166,39 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
                 "h" -> height = reader.nextInt()
                 "fsize" -> size = reader.nextLong()
                 "filedeleted" -> deleted = reader.nextInt() == 1
+                "trip" -> trip = reader.nextString()
+                "id" -> id = reader.nextString()
+                "capcode" -> capcode = reader.nextString()
+                "country" -> country = reader.nextString()
+                "country_name" -> countryName = Parser.unescapeEntities(reader.nextString(), false)
+                "board_flag" -> boardFlag = reader.nextString()
+                "flag_name" -> flagName = Parser.unescapeEntities(reader.nextString(), false)
+                "since4pass" -> passSince = reader.nextInt()
                 else -> reader.skipValue()
             }
         }
 
+        val pictures = "https://s.4cdn.org/image"
+        val icons = listOfNotNull(
+            country?.let { PostIcon(countryFlag(it), countryName ?: it) },
+            boardFlag?.let { PostIcon("$pictures/flags/${board.code}/${it.lowercase()}.gif", flagName ?: it) },
+            if (passSince > 0) PostIcon("$pictures/minileaf.gif", "Pass user since $passSince") else null,
+        )
+        val poster = Poster(trip, id, null, capcode, icons = icons)
         val postNumber = number ?: return null
-        val id = fileId
+        val file = fileId
         val ext = extension
-        val image = if (id != null && ext != null && !deleted) {
+        val image = if (file != null && ext != null && !deleted) {
             val thumbnail = when {
                 spoiler && board.customSpoilers > 0 -> "https://s.4cdn.org/image/spoiler-${board.code}1.png"
                 spoiler -> "https://s.4cdn.org/image/spoiler.png"
-                else -> "https://i.4cdn.org/${board.code}/${id}s.jpg"
+                else -> "https://i.4cdn.org/${board.code}/${file}s.jpg"
             }
-            PostImage(fileName ?: id, ext, thumbnail, "https://i.4cdn.org/${board.code}/$id.$ext", spoiler, size, width, height)
+            PostImage(fileName ?: file, ext, thumbnail, "https://i.4cdn.org/${board.code}/$file.$ext", spoiler, size, width, height)
         } else {
             null
         }
-        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified, archived, bumpLimit, imageLimit, uniqueIps)
+        return Post(postNumber, subject, name, comment, time, replies, images, sticky, closed, image, lastModified, archived, bumpLimit, imageLimit, uniqueIps, poster = poster)
     }
 
     private inline fun JsonReader.readFields(field: (String) -> Unit) {

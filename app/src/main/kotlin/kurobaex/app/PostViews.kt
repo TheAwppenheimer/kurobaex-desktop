@@ -33,6 +33,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -56,6 +57,7 @@ import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
+import kurobaex.sites.Poster
 import kurobaex.sites.PostLink
 import kurobaex.sites.Sites
 import kurobaex.sites.Span
@@ -64,6 +66,8 @@ import kurobaex.sites.ThreadLink
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
 
 private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZone(ZoneId.systemDefault())
 
@@ -138,7 +142,7 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, a
         PostThumbnail(browser, board, null, post.image, all, thumbnailSize(browser, post.image))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
-            Details(theme, post, inCatalog = true)
+            Details(theme, browser, post, inCatalog = true)
             CatalogComment(theme, post, 8)
         }
     }
@@ -154,7 +158,7 @@ fun FoundPost(theme: KurobaTheme, browser: Browser, board: Board, post: Post, al
         PostThumbnail(browser, board, null, post.image, all, thumbnailSize(browser, post.image))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
-            Details(theme, post, inCatalog = false)
+            Details(theme, browser, post, inCatalog = false)
             CatalogComment(theme, post, 8)
         }
     }
@@ -214,7 +218,14 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
                 SelectionContainer {
                     Column {
                         Subject(theme, post, tab.search)
-                        Details(theme, post, inCatalog = false, isMine = post.number in mine)
+                        Details(theme, browser, post, inCatalog = false, tab, isMine = post.number in mine)
+                        if (single && browser.options.fileInfo.on) post.image?.let { image ->
+                            val info = buildAnnotatedString {
+                                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(image.fileName) }
+                                append(" ${fileInfo(image)}")
+                            }
+                            Text(info, color = Color(theme.textHint), fontSize = 12.sp)
+                        }
                     }
                 }
                 // Several files stand in rows above the text.
@@ -223,7 +234,12 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
                         Modifier.padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        post.images.forEach { PostThumbnail(browser, tab.board, tab, it, tab.posts.items, thumbnailSize(browser, it, 0.75f)) }
+                        post.images.forEach {
+                            Column {
+                                PostThumbnail(browser, tab.board, tab, it, tab.posts.items, thumbnailSize(browser, it, 0.75f))
+                                if (browser.options.fileInfo.on) Text(fileInfo(it), color = Color(theme.textHint), fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
                 SelectionContainer {
@@ -290,18 +306,95 @@ private fun Subject(theme: KurobaTheme, post: Post, search: String? = null) {
 private fun flags(post: Post) = (if (post.sticky) "  Sticky" else "") + (if (post.closed) "  Closed" else "") +
     (if (post.deleted) "  Deleted" else "")
 
+/** The line under the subject: who wrote the post, its number and its time. In a [tab] the tripcode and the ID can be clicked. */
 @Composable
-private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean, isMine: Boolean = false) {
+private fun Details(theme: KurobaTheme, browser: Browser, post: Post, inCatalog: Boolean, tab: ThreadTab? = null, isMine: Boolean = false) {
+    val options = browser.options
+    val poster = post.poster
+    val nameColor = SpanStyle(color = Color(theme.postName))
+
+    // As in KurobaEx, a click shows everything the same person wrote in this thread.
+    fun AnnotatedString.Builder.clickable(text: String, style: SpanStyle, same: (Post) -> Boolean) {
+        if (tab == null) return withStyle(style) { append(text) }
+        withLink(LinkAnnotation.Clickable("same", TextLinkStyles(style)) { tab.showPosts(tab.posts.items.filter(same).map { it.number }) }) {
+            append(text)
+        }
+    }
+
     val text = buildAnnotatedString {
-        withStyle(SpanStyle(color = Color(theme.postName))) { append(post.name ?: "Anonymous") }
-        if (isMine) withStyle(SpanStyle(color = Color(theme.accent), fontWeight = FontWeight.Bold)) { append(" (You)") }
-        append("  No.${post.number}  ")
-        append(timeFormat.format(Instant.ofEpochSecond(post.unixSeconds)))
+        if (poster.sage) withStyle(SpanStyle(color = Color(theme.accent))) { append("SAGE ") }
+        val name = post.name?.takeIf { it != "Anonymous" && !options.hideNames.on }
+            ?: "Anonymous".takeIf { options.showAnonymous.on || options.hideNames.on }
+        if (name != null) withStyle(nameColor) { append("$name ") }
+        if (isMine) withStyle(SpanStyle(color = Color(theme.accent), fontWeight = FontWeight.Bold)) { append("(You) ") }
+        poster.trip?.takeIf { !options.hideNames.on }?.let { trip ->
+            clickable(trip, nameColor) { it.poster.trip == trip }
+            append(" ")
+        }
+        poster.id?.takeIf { !options.hideIds.on }?.let { id ->
+            clickable(id, SpanStyle(color = idColor(poster, theme.isLight))) { it.poster.id == id }
+            append(" ")
+        }
+        poster.capcode?.let { withStyle(SpanStyle(color = Color(theme.accent), fontWeight = FontWeight.Bold)) { append("$it ") } }
+        val place = tab?.posts?.items?.indexOfFirst { it.number == post.number } ?: -1
+        if (place >= 0) append("#${place + 1}, ")
+        append("No.${post.number}  ")
+        append(if (options.fullDate.on) timeFormat.format(Instant.ofEpochSecond(post.unixSeconds)) else timeAgo(post.unixSeconds))
         if (inCatalog) append("  R: ${post.replies}  I: ${post.imageCount}")
         append(flags(post))
     }
     Text(text, color = Color(theme.textHint), fontSize = 12.sp)
+    poster.icons.forEach { icon ->
+        val bitmap by produceState<ImageBitmap?>(null, icon.url) { value = browser.thumbnail(icon.url) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            bitmap?.let { Image(it, icon.name, Modifier.padding(end = 6.dp).height(12.dp)) }
+            Text(icon.name, color = Color(theme.textHint), fontSize = 12.sp)
+        }
+    }
 }
+
+/** Every ID has a colour of its own, made lighter or darker where it would be hard to read. */
+private fun idColor(poster: Poster, isLight: Boolean): Color {
+    // Taken by KurobaEx from the 4chan extension.
+    val color = Color(0xFF000000L or ((poster.idColor ?: (poster.id.hashCode() shr 8)).toLong() and 0xFFFFFF))
+    val high = maxOf(color.red, color.green, color.blue)
+    val low = minOf(color.red, color.green, color.blue)
+    val lightness = (high + low) / 2
+    val wanted = if (!isLight && lightness < 0.5f) 0.7f else if (isLight && lightness > 0.5f) 0.3f else return color
+    val range = high - low
+    if (range == 0f) return Color.hsl(0f, 0f, wanted)
+    val saturation = range / (1 - abs(2 * lightness - 1))
+    val hue = when (high) {
+        color.red -> (color.green - color.blue) / range
+        color.green -> (color.blue - color.red) / range + 2
+        else -> (color.red - color.green) / range + 4
+    }
+    return Color.hsl(((hue * 60) + 360) % 360, saturation.coerceIn(0f, 1f), wanted)
+}
+
+private fun timeAgo(seconds: Long): String {
+    val passed = (System.currentTimeMillis() / 1000 - seconds).coerceAtLeast(0)
+    val (amount, unit) = when {
+        passed < 60 -> passed to "second"
+        passed < 3_600 -> passed / 60 to "minute"
+        passed < 86_400 -> passed / 3_600 to "hour"
+        passed < 7 * 86_400 -> passed / 86_400 to "day"
+        else -> return timeFormat.format(Instant.ofEpochSecond(seconds))
+    }
+    return "$amount $unit${if (amount == 1L) "" else "s"} ago"
+}
+
+/** "PNG 640x480 38 KB" */
+private fun fileInfo(image: PostImage) = listOfNotNull(
+    image.extension.uppercase().ifEmpty { null },
+    "${image.width}x${image.height}".takeIf { image.width > 0 || image.height > 0 },
+    when {
+        image.size <= 0 -> null
+        image.size < 1024 -> "${image.size} B"
+        image.size < 1024 * 1024 -> "${image.size / 1024} KB"
+        else -> "%.2f MB".format(Locale.ENGLISH, image.size / 1024.0 / 1024.0)
+    },
+).joinToString(" ")
 
 @Composable
 private fun CatalogComment(theme: KurobaTheme, post: Post, lines: Int) {

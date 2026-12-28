@@ -139,4 +139,16 @@ class Chan4Test {
         assertEquals(mapOf(2L to true), hiddenPosts(1, replies, mapOf(2L to chain, 3L to chain.copy(restored = true))))
         assertEquals(emptyMap<Long, Boolean>(), hiddenPosts(1, replies, mapOf(1L to chain)))
     }
+
+    @Test
+    fun readsWhatIsKnownAboutThePoster() {
+        val json = """{"posts":[{"no":1,"trip":"!abc","id":"XyZ","capcode":"mod","country":"JO","country_name":"Jordan","since4pass":2020},
+            {"no":2,"board_flag":"TW","flag_name":"Twilight"},{"no":3}]}"""
+        val posts = Chan4.readThread(json.reader(), board).map { it.poster }
+        val flag = PostIcon("https://s.4cdn.org/image/country/jo.gif", "Jordan")
+        val leaf = PostIcon("https://s.4cdn.org/image/minileaf.gif", "Pass user since 2020")
+        assertEquals(Poster("!abc", "XyZ", null, "mod", false, listOf(flag, leaf)), posts[0])
+        assertEquals(listOf(PostIcon("https://s.4cdn.org/image/flags/g/tw.gif", "Twilight")), posts[1].icons)
+        assertEquals(Poster(), posts[2])
+    }
 }

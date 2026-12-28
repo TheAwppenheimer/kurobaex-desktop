@@ -44,6 +44,12 @@ class Lynxchan(
             imageCount = item.number("omittedFiles").toInt() + item.objects("posts").sumOf { it.objects("files").size },
             sticky = item.flag("pinned"), closed = item.flag("locked"), image = files.firstOrNull(),
             lastModified = seconds, archived = item.flag("archived"), bumpLimit = item.flag("autoSage"), moreImages = files.drop(1),
+            poster = Poster(
+                id = item.text("id"), capcode = item.text("signedRole"),
+                icons = listOfNotNull(item.text("flag")?.let { path ->
+                    item.text("flagName")?.let { PostIcon("$address/${path.removePrefix("/")}", unescape(it)) }
+                }),
+            ),
         )
     }
 

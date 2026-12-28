@@ -56,6 +56,8 @@ abstract class Archive(address: String, final override val nickname: String, boa
 }
 
 private const val SPOILER_PICTURE = "https://s.4cdn.org/image/spoiler.png"
+/** FoolFuuka marks the staff with one letter, and everybody else with N. */
+private val staff = mapOf("M" to "Mod", "A" to "Admin", "D" to "Developer", "V" to "Verified", "F" to "Founder", "G" to "Manager")
 private val threadInLink = Regex("""/thread/S?(\d+)""")
 private val fileInfo = Regex("""([\d.]+)\s*([KMG]?)i?B,\s*(\d+)\s*x\s*(\d+)""", RegexOption.IGNORE_CASE)
 
@@ -111,6 +113,10 @@ class FoolFuuka(address: String, nickname: String, boards: String, search: Strin
             comment(item.text("comment_processed")), item.number("timestamp"), replies = 0, imageCount = 0,
             sticky = item.flag("sticky"), closed = item.flag("locked"), image = (item.get("media") as? JsonObject)?.let(::readFile),
             deleted = item.flag("deleted") && !item.flag("op"),
+            poster = Poster(
+                item.text("trip_processed"), item.text("poster_hash"), null, staff[item.text("capcode")],
+                icons = listOfNotNull(item.text("poster_country")?.let { PostIcon(Chan4.countryFlag(it), item.text("poster_country_name") ?: it) }),
+            ),
         )
     }
 
@@ -167,6 +173,7 @@ class FoolFuuka(address: String, nickname: String, boards: String, search: Strin
             number, text("post_title"), text("post_author"), comment(post.selectFirst(".text")?.html()), seconds, 0, 0,
             sticky = post.selectFirst(".icon-pushpin") != null, closed = post.selectFirst(".icon-lock") != null,
             image = post.selectFirst(".thread_image_box")?.let(::readPicture),
+            poster = Poster(text("post_tripcode"), text("poster_hash")?.removePrefix("ID:")),
         )
     }
 
@@ -229,7 +236,7 @@ class Fuuka(address: String, nickname: String, boards: String, search: String) :
         return Post(
             number, text("filetitle"), text("postername"), comment(element.selectFirst("blockquote")?.html()),
             (element.selectFirst("span.posttime")?.attr("title")?.toLongOrNull() ?: 0L) / 1000, 0, 0,
-            sticky = false, closed = false, image = readFile(element),
+            sticky = false, closed = false, image = readFile(element), poster = Poster(text("postertrip")),
         )
     }
 

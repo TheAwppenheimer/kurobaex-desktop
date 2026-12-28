@@ -16,7 +16,8 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Drag with the mouse to scroll, with glide (as on a touch screen) | 1 |
 | Navigation history panel: grid or list, search, pin, select, delete, options | 1 |
 | DNS-over-HTTPS, custom user agent | 3 |
-| Sites: 4chan, 2ch.hk, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 2: reading only. Shapes checked against real answers of 2ch, 8kun, Endchan, Kohlchan (board list), Leftypol and Sushichan; the others, and all of them inside the app, not yet tried. No country flags, tripcodes or archives of 2ch |
+| Sites: 4chan, 2ch.hk, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 2: reading only. Shapes checked against real answers of 2ch, 8kun, Endchan, Kohlchan (board list), Leftypol and Sushichan; the others, and all of them inside the app, not yet tried. No archive of 2ch |
+| Tripcodes, poster IDs (a click shows the same person's posts), staff marks, flags, sage, post counts, file info, hiding names and IDs | 1: read from made-up examples in the shape each site sends |
 | Sites screen: turn on, change the address, board list per site | 2: no reordering, icons or other settings per site |
 | Archives of 4chan (Desuarchive, 4plebs, b4k, Warosu, Fireden, Archive of Sins, Archived.Moe): browse, search, open deleted threads and posts | 2: tested only with made-up pages. Posts written on the archives themselves are left out. No preview of a thread in a popup |
 | Adding any vichan or LynxChan site by its address | 1, not in KurobaEx |

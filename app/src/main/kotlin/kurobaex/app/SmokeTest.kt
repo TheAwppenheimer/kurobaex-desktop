@@ -15,6 +15,7 @@ import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
+import kurobaex.sites.Poster
 import kurobaex.sites.PostLink
 import okhttp3.Request
 import java.awt.Point
@@ -89,8 +90,8 @@ suspend fun runSmokeTest(
     try {
         val board = Board("test", "Build check", workSafe = true, customSpoilers = -1)
         val posts = File(samples, "thread.json").reader().use { Chan4.readThread(it, board) }.map { post ->
-            post.copy(image = post.image?.copy(thumbnailUrl = "$root/sample.png", imageUrl = "$root/sample.png"))
-        }.let { few -> few + (0L..30L).map { few[1].copy(number = 200 + it, commentHtml = "Post to fill the thread") } }
+            post.copy(poster = post.poster.copy(icons = post.poster.icons.map { it.copy(url = "$root/sample.png") }), image = post.image?.copy(thumbnailUrl = "$root/sample.png", imageUrl = "$root/sample.png"))
+        }.let { few -> few + (0L..30L).map { few[1].copy(number = 200 + it, poster = Poster(), commentHtml = "Post to fill the thread") } }
         browser.showSamples(listOf(board, Board("other", "Second board", true, -1)), (0L..6L).map { posts[0].copy(number = 100 + it, subject = "Sample thread ${it + 1}") }, posts)
         for (view in CatalogView.entries) {
             showView(view)

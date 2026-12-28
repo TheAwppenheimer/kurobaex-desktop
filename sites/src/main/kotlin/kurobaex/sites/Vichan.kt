@@ -41,6 +41,12 @@ open class Vichan(
             item.flag("sticky"), item.flag("closed") || item.flag("locked"), files.firstOrNull(),
             item.number("last_modified"), item.flag("archived"), item.flag("bumplimit"), item.flag("imagelimit"),
             if (item.has("unique_ips")) item.number("unique_ips").toInt() else -1, moreImages = files.drop(1),
+            poster = Poster(
+                item.text("trip"), item.text("id"), null, item.text("capcode"),
+                icons = listOfNotNull(item.text("country")?.let { code ->
+                    item.text("country_name")?.let { PostIcon("$address/static/flags/${code.lowercase()}.png", unescape(it)) }
+                }),
+            ),
         )
     }
 

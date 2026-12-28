@@ -27,6 +27,22 @@ data class PostImage(
     val height: Int = 0,
 )
 
+/** A small picture beside the name: a country flag, a flag of the board, or a 4chan Pass leaf. */
+data class PostIcon(val url: String, val name: String)
+
+/** What a site tells about the writer of a post, besides the name. */
+data class Poster(
+    val trip: String? = null,
+    /** Tells one writer from another within a thread. */
+    val id: String? = null,
+    /** The colour the site gave the ID, as 0xRRGGBB. */
+    val idColor: Int? = null,
+    /** "mod", "admin" and the like. */
+    val capcode: String? = null,
+    val sage: Boolean = false,
+    val icons: List<PostIcon> = emptyList(),
+)
+
 data class Post(
     val number: Long,
     val subject: String?,
@@ -48,6 +64,7 @@ data class Post(
     val deleted: Boolean = false,
     /** Most sites allow several files in one post. */
     val moreImages: List<PostImage> = emptyList(),
+    val poster: Poster = Poster(),
     /** Where the post stands. Left out for posts that did not come from a site. */
     val board: String = "",
     val thread: Long = 0,

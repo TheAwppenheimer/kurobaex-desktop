@@ -220,6 +220,11 @@ private fun SettingsPane(
             OptionItem("Automatically refresh the open thread", browser.options.autoRefresh)
             OptionItem("Mark unseen posts", browser.options.markUnseen)
             OptionItem("Dim threads you have opened in the catalog", browser.options.markSeenThreads)
+            OptionItem("Show the full date on posts", browser.options.fullDate)
+            OptionItem("Show file info on posts", browser.options.fileInfo)
+            OptionItem("Always show \"Anonymous\" name", browser.options.showAnonymous)
+            OptionItem("Make everyone Anonymous", browser.options.hideNames)
+            OptionItem("Hide IDs", browser.options.hideIds)
         }
         Button(enabled = browser.hides.count > 0, onClick = { askClear = true }) {
             Text("Clear all post hides (${browser.hides.count})")
