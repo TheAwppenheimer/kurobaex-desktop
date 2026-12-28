@@ -1,5 +1,7 @@
 package kurobaex.app
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.DarkDefaultContextMenuRepresentation
@@ -14,6 +16,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -190,6 +193,9 @@ private fun SplitPanes(
     }
 }
 
+val settingsGroups = listOf("Sites", "Appearance", "Threads", "Posting", "Links", "Filters", "Bookmarks", "Media", "Downloads", "Network", "Backup", "About")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsPane(
     theme: KurobaTheme,
@@ -197,6 +203,7 @@ private fun SettingsPane(
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
 ) {
+    val group = browser.settingsGroup
     var status by remember { mutableStateOf("") }
     var aboutStatus by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
@@ -207,10 +214,19 @@ private fun SettingsPane(
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().dragToScroll(scroll).verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onBack) { Text("Back to browsing") }
-        Text("Sites", color = Color(theme.accent))
+        FlowRow {
+            settingsGroups.forEach { name ->
+                Text(
+                    name, Modifier.clickable { browser.settingsGroup = name }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = Color(if (name == group) theme.accent else theme.textPrimary), fontWeight = if (name == group) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+        if (group == "Sites") {
         Button(onClick = { browser.showSites = true }) { Text("Sites (${browser.sites.active.size} turned on)") }
 
-        Text("Appearance", color = Color(theme.accent))
+        }
+        if (group == "Appearance") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
             Button(onClick = { browser.showThemes = true }) { Text("Themes...") }
@@ -226,7 +242,8 @@ private fun SettingsPane(
         }
         OptionItem("Drag with the mouse to scroll, as on a touch screen", browser.options.dragToScroll)
 
-        Text("Threads", color = Color(theme.accent))
+        }
+        if (group == "Threads") {
         Column {
             OptionItem("Automatically refresh the open thread", browser.options.autoRefresh)
             OptionItem("Mark unseen posts", browser.options.markUnseen)
@@ -254,7 +271,8 @@ private fun SettingsPane(
             )
         }
 
-        Text("Posting", color = Color(theme.accent))
+        }
+        if (group == "Posting") {
         OutlinedTextField(browser.options.defaultName.value, { browser.options.defaultName.value = it }, label = { Text("Default post name") }, singleLine = true)
         Column {
             OptionItem("Bookmark threads you post in", browser.options.bookmarkOwn)
@@ -262,7 +280,8 @@ private fun SettingsPane(
         }
         Button(onClick = { browser.signIn = true }) { Text("Sign in with a 4chan Pass or a 2ch passcode") }
 
-        Text("Links and pictures in posts", color = Color(theme.accent))
+        }
+        if (group == "Links") {
         Column {
             OptionItem("Show titles and lengths of YouTube links", browser.options.youtubeTitles)
             OptionItem("Show titles and lengths of SoundCloud links", browser.options.soundcloudTitles)
@@ -272,13 +291,15 @@ private fun SettingsPane(
         }
         Button(onClick = { browser.showThirdEye = true }) { Text("Third eye settings (${if (browser.thirdEye.on) "on" else "off"})") }
 
-        Text("Filters", color = Color(theme.accent))
+        }
+        if (group == "Filters") {
         Button(onClick = { browser.showFilters = true }) { Text("Filters (${browser.filters.all.size})") }
         OptionItem("Bookmark new threads that match a watch filter", browser.options.watchFilters)
         OptionItem("Put them in a bookmark group for each filter", browser.options.groupWatched)
         AmountSlider("Check the catalogs every", browser.options.filterMinutes, " min", 5)
 
-        Text("Bookmarks", color = Color(theme.accent))
+        }
+        if (group == "Bookmarks") {
         Column {
             OptionItem("Watch bookmarked threads for new posts", browser.options.watchBookmarks)
             OptionItem("Notify when your posts are being replied to", browser.options.notifyReplies)
@@ -288,7 +309,8 @@ private fun SettingsPane(
         }
         AmountSlider("Check while minimized, every", browser.options.backgroundMinutes, " min", 1)
 
-        Text("Media", color = Color(theme.accent))
+        }
+        if (group == "Media") {
         Column {
             OptionItem("Enable sound posts (sounds come from other file hosts)", browser.options.soundPosts)
             OptionItem("Enable media prefetching (files of posts on screen are loaded in advance)", browser.options.prefetch)
@@ -308,7 +330,8 @@ private fun SettingsPane(
             Button(onClick = { browser.buttonSettings = true }) { Text("Order of viewer buttons") }
         }
 
-        Text("Downloads", color = Color(theme.accent))
+        }
+        if (group == "Downloads") {
         Button(onClick = { browser.saveDialog = emptyList() }) { Text("Download settings") }
         AmountSlider("Thread downloader update interval", browser.options.threadMinutes, " min", 10)
         val kept = browser.savedThreads
@@ -330,7 +353,8 @@ private fun SettingsPane(
             )
         }
 
-        Text("Network", color = Color(theme.accent))
+        }
+        if (group == "Network") {
         Button(onClick = { browser.about = AboutPage.PROXIES }) { Text("Proxies (${browser.proxies.all.count { it.enabled }} in use)") }
         OptionItem("Use DNS-over-HTTPS (Cloudflare)", browser.options.secureDns)
         OutlinedTextField(browser.options.userAgent.value, { browser.options.userAgent.value = it }, Modifier.width(560.dp), label = { Text("User agent (empty: the app's own)") }, singleLine = true)
@@ -370,7 +394,8 @@ private fun SettingsPane(
 
         Text(status)
 
-        Text("Backup", color = Color(theme.accent))
+        }
+        if (group == "Backup") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             fun backup(media: Boolean) {
                 val target = saveFile("Where should the backup go?", "kurobaex-backup.zip") ?: return
@@ -392,6 +417,8 @@ private fun SettingsPane(
         }
         Text("Sign-ins stay out of reach on another computer, because Windows encrypts them for you.", color = Color(theme.textHint), fontSize = 13.sp)
 
+        }
+        if (group == "About") {
         Text("About KurobaEx Desktop $appVersion", color = Color(theme.accent))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(AboutPage.NEWS, AboutPage.LOG, AboutPage.LICENCES).forEach { page -> Button(onClick = { browser.about = page }) { Text(page.title) } }
@@ -399,6 +426,7 @@ private fun SettingsPane(
                 aboutStatus = "Asking GitHub..."
                 scope.launch { aboutStatus = checkForUpdate(browser.client(), browser::openWebsite) }
             }) { Text("Check for updates") }
+        }
         }
         Text(aboutStatus)
     }

@@ -1095,6 +1095,7 @@ class Browser(
 
     /** The form for a new thread is open on this board. */
     var signIn by mutableStateOf(false)
+    var settingsGroup by mutableStateOf(settingsGroups[1])
 
     /** A web address waiting for a yes before it is opened. */
     var linkToOpen by mutableStateOf<String?>(null)

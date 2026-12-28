@@ -168,6 +168,16 @@ suspend fun runSmokeTest(
         checkExtras(browser, tab, board, root, pages, screenshots)
         checkPosting(browser, tab, board, root, pages, samples, screenshots)
         checkBackupAndNetwork(browser, root, screenshots)
+        if (screenshots) {
+            showSection(Section.SETTINGS)
+            for (group in settingsGroups) {
+                browser.settingsGroup = group
+                delay(600)
+                screenshot("set${group.lowercase()}")
+            }
+            browser.settingsGroup = settingsGroups[1]
+            showSection(Section.BROWSE)
+        }
         checkLastOptions(browser, tab, board, root, pages, window, screenshots)
 
         // A thread on the small server that changes between refreshes.
@@ -1096,6 +1106,10 @@ private suspend fun checkBackupAndNetwork(browser: Browser, root: String, screen
         browser.about = null
     }
     browser.proxies.all = emptyList()
+    browser.options.secureDns.on = true
+    val secure = withContext(Dispatchers.IO) { runCatching { browser.client().newCall(Request.Builder().url("https://example.com/").build()).execute().use { it.code } } }
+    check(secure.getOrNull() == 200) { "DNS-over-HTTPS does not work: $secure" }
+    browser.options.secureDns.on = false
     println("Smoke: backup and proxies ok")
 }
 

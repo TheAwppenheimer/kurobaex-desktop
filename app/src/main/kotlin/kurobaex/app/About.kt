@@ -160,7 +160,7 @@ fun AboutDialog(theme: KurobaTheme, browser: Browser, page: AboutPage, onClose: 
         value = withContext(Dispatchers.IO) {
             when (page) {
                 AboutPage.NEWS -> resource("changelog.txt")
-                AboutPage.LOG -> File(browser.dataFolder, "logs/app.log").takeIf { it.exists() }?.readLines()?.takeLast(500)?.joinToString("\n").orEmpty().ifEmpty { "The log is empty." }
+                AboutPage.LOG -> File(browser.dataFolder, "logs").listFiles().orEmpty().filter { it.name.startsWith("app.log") && !it.name.endsWith(".lck") }.maxByOrNull { it.lastModified() }?.readLines()?.takeLast(500)?.joinToString("\n").orEmpty().ifEmpty { "The log is empty." }
                 else -> resource("licences/$licence.txt") + (if (licence == "WebView2") resourceFile("licences/WebView2.txt").takeIf { it.exists() }?.readText() ?: "The text is in the program's folder of released builds." else "")
             }
         }

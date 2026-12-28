@@ -42,7 +42,7 @@ jobs:
           Copy-Item -Recurse "portable/KurobaEx Desktop" check
           $run = Start-Process "check/KurobaEx Desktop/KurobaEx Desktop.exe" -ArgumentList "--smoke-test", "--samples=$env:GITHUB_WORKSPACE\ci" -PassThru
           if (-not $run.WaitForExit(180000)) { $run.Kill(); throw "The app did not close" }
-          if ($run.ExitCode -ne 0) { Get-Content "check/KurobaEx Desktop/data/logs/app.log"; throw "Exit code $($run.ExitCode)" }
+          if ($run.ExitCode -ne 0) { Get-Content "check/KurobaEx Desktop/data/logs/app.log*"; throw "Exit code $($run.ExitCode)" }
           if (-not (Test-Path "check/KurobaEx Desktop/data/kurobaex.db")) { throw "No database in the data folder" }
           Write-Host "Portable check passed"
       - uses: actions/upload-artifact@v4
