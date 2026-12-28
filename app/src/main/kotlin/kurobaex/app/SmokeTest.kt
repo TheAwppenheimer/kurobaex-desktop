@@ -16,7 +16,9 @@ import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.FilterAction
 import kurobaex.sites.FilterPart
+import kurobaex.sites.PictureSource
 import kurobaex.sites.PostFilter
+import kurobaex.sites.replyChain
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.Poster
@@ -148,6 +150,7 @@ suspend fun runSmokeTest(
         checkDownloads(browser, tab, board, root, pages, screenshots, showSection)
         checkSavedThreads(browser, tab, board, root, pages, screenshots, showSection)
         checkFilters(browser, tab, root, pages, screenshots)
+        checkExtras(browser, tab, board, root, pages, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -833,7 +836,8 @@ private suspend fun checkFilters(browser: Browser, tab: ThreadTab, root: String,
         PostFilter("\"First reply\"", action = FilterAction.HIGHLIGHT, color = 0x40A050),
         PostFilter("/^Second/m", action = FilterAction.HIDE), PostFilter("third", action = FilterAction.REMOVE),
     )
-    check(tab.hidden == mapOf(102L to true, 103L to false) && tab.verdicts[101L]?.color == 0x40A050) { "Filters gave ${tab.hidden}, ${tab.verdicts}" }
+    check(tab.hidden == mapOf(102L to true) && // The third one is by a moderator, whom filters leave alone.
+         tab.verdicts[101L]?.color == 0x40A050) { "Filters gave ${tab.hidden}, ${tab.verdicts}" }
     delay(700)
     if (screenshots) screenshot("filtered")
     browser.restore(tab, 102)
@@ -869,4 +873,63 @@ private suspend fun checkFilters(browser: Browser, tab: ThreadTab, root: String,
     browser.hides.clear()
     check(tab.hidden.size == normal) { "Filters left something behind" }
     println("Smoke: filters ok")
+}
+
+/** Combined catalogs, titles of links, Third Eye, reply chains, the thread map and themes. */
+private suspend fun checkExtras(browser: Browser, before: ThreadTab, board: Board, root: String, pages: MutableMap<String, String>, screenshots: Boolean) {
+    val home = browser.activeBoard!!
+    val realApi = Chan4.api
+    val realFiles = Chan4.files
+    Chan4.api = "$root/api"
+    Chan4.files = "$root/files"
+    pages["/api/aa/catalog.json"] = """[{"page":1,"threads":[{"no":1,"sub":"First of aa"},{"no":2,"sub":"Second of aa"}]}]"""
+    pages["/api/bb/catalog.json"] = """[{"page":1,"threads":[{"no":1,"sub":"First of bb"}]}]"""
+    browser.saveCombined(mapOf("Both" to listOf("aa", "bb")))
+    browser.openBoard(browser.boardByCode("Combined/Both"))
+    val both = browser.activeBoard!!
+    until("the combined catalog") { !both.catalog.loading && both.catalog.items.map { it.subject to it.owner?.code } == listOf("First of aa" to "aa", "First of bb" to "bb", "Second of aa" to "aa") }
+    delay(500)
+    if (screenshots) screenshot("combined")
+    browser.showCombined = true
+    delay(700)
+    if (screenshots) screenshot("combinedlist")
+    browser.showCombined = false
+    browser.closeBoard(both)
+    browser.saveCombined(emptyMap())
+
+    val hash = "0123456789abcdef0123456789abcdef"
+    val video = "https://youtu.be/abcdefghijk"
+    pages["/youtube"] = """<meta property="og:title" content="A made-up video"> "lengthSeconds":"75""""
+    pages["/hash/$hash"] = """[{"file_url":"$root/files/full.png","preview":"$root/files/small.png","width":640,"height":480}]"""
+    pages["/api/test/thread/980.json"] = """{"posts":[{"no":980,"sub":"Links and pictures","com":"See $video","filename":"$hash","tim":5,"ext":".png","w":640,"h":480},""" +
+        (981..990).joinToString(",") { """{"no":$it,"com":"<a href=\"#p${it - 1}\" class=\"quotelink\">&gt;&gt;${it - 1}</a>"}""" } + "]}"
+    browser.linkTitles.addressFor = { "$root/youtube" }
+    browser.thirdEye.sources = listOf(PictureSource(address = "$root/hash/", fullKey = "file_url", previewKey = "preview", widthKey = "width", heightKey = "height"))
+    browser.thirdEye.on = true
+    browser.bookmarks.toggleMine("test", 980, 984)
+    browser.openThread(board, 980)
+    val thread = browser.activeTab!!
+    until("the picture from the other site") { thread.posts.items.firstOrNull()?.images?.map { it.imageUrl } == listOf("$root/files/test/5.png", "$root/files/full.png") }
+    until("the title of the video") { browser.linkTitles.of(video) == "[YouTube] A made-up video [1:15]" }
+    delay(1_000)
+    if (screenshots) screenshot("extras")
+    thread.showPosts(replyChain(985, thread.replies).toList())
+    check(thread.popups.last().size == 11) { "The chain has ${thread.popups.last()}" }
+    thread.popups.clear()
+    browser.thirdEye.on = false
+    browser.thirdEye.sources = emptyList()
+    browser.bookmarks.toggleMine("test", 980, 984)
+    browser.linkTitles.addressFor = { it }
+    browser.closeTab(thread)
+
+    browser.showThemes = true
+    delay(700)
+    if (screenshots) screenshot("themes")
+    browser.showThemes = false
+    pages.keys.filter { it.startsWith("/api/aa") || it.startsWith("/api/bb") || it.startsWith("/hash") || it == "/youtube" || it.endsWith("/980.json") }.forEach(pages::remove)
+    Chan4.api = realApi
+    Chan4.files = realFiles
+    browser.activate(home)
+    browser.activate(before)
+    println("Smoke: combined catalog, link titles, Third Eye and themes ok")
 }

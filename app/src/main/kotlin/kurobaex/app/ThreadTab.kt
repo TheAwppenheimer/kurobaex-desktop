@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kurobaex.sites.Board
 import kurobaex.sites.Post
+import kurobaex.sites.PostImage
 import kurobaex.sites.Verdict
 import kurobaex.sites.hiddenPosts
 import kurobaex.sites.repliesByPost
@@ -132,6 +133,12 @@ class ThreadTab(
             replies = repliesByPost(loaded.items)
         }
         posts = loaded
+    }
+
+    /** A picture found elsewhere that belongs to a post. */
+    fun addImage(post: Long, image: PostImage) {
+        val items = posts.items.map { if (it.number == post && image.imageUrl !in it.images.map(PostImage::imageUrl)) it.copy(moreImages = it.moreImages + image) else it }
+        posts = Loadable(items, posts.loading, posts.error, posts.checkUrl)
     }
 
     /** Called with the places of the posts that are on screen now. */

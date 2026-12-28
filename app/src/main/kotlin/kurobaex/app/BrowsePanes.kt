@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -84,6 +87,7 @@ import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Archive
 import kurobaex.sites.Board
+import kurobaex.sites.Combined
 import kurobaex.sites.FOURCHAN
 import kurobaex.sites.Sites
 import kurobaex.sites.CatalogOrder
@@ -186,7 +190,7 @@ fun CatalogPane(
             return@Column
         }
         val hides = browser.hides
-        val removed = tab.catalog.items.filter { browser.threadHide(board, it)?.onlyHide == false }
+        val removed = tab.catalog.items.filter { browser.threadHide(it.owner ?: board, it)?.onlyHide == false }
         val threads = remember(tab.catalog.items, browser.order, tab.search, removed) {
             sortCatalog(tab.catalog.items - removed.toSet(), browser.order, System.currentTimeMillis() / 1000)
                 .filter { matchesSearch(it, tab.search.orEmpty()) }
@@ -206,7 +210,7 @@ fun CatalogPane(
             if (threads.isEmpty() && !tab.search.isNullOrBlank()) {
                 Text("Nothing found for \"${tab.search}\"", Modifier.padding(16.dp), color = Color(theme.textHint))
             }
-            key(tab) { Catalog(theme, browser, tab, threads, view) { browser.openThread(board, it.number) } }
+            key(tab) { Catalog(theme, browser, tab, threads, view) { browser.openThread(it.owner ?: board, it.number) } }
         }
     }
 }
@@ -227,6 +231,12 @@ private fun BoardList(theme: KurobaTheme, browser: Browser) {
             Text(
                 other.name, Modifier.clickable { browser.chooseSite(other) }.padding(horizontal = 12.dp, vertical = 9.dp),
                 color = if (other === site) Color(theme.accent) else tint, fontSize = 14.sp,
+            )
+        }
+        item {
+            Text(
+                "Combined", Modifier.clickable { browser.showCombined = true }.padding(horizontal = 12.dp, vertical = 9.dp),
+                color = tint, fontSize = 14.sp,
             )
         }
         item {
@@ -316,12 +326,12 @@ private fun CatalogBar(
                 CatalogView.entries.filter { it != view }.forEach { other -> Entry(other.title) { onView(other) } }
                 Entry("Sort") { sorting = true }
                 Entry("Catalog album") { browser.openAlbum(null) }
-                Entry("Open in a browser") { browser.openWebsite(page) }
+                if (tab.board.chan !== Combined) Entry("Open in a browser") { browser.openWebsite(page) }
                 Entry("Open catalog/thread by any identifier") { asking = Ask.IDENTIFIER }
                 Entry("Open media (image/video) by url") { asking = Ask.MEDIA }
-                Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
+                if (tab.board.chan !== Combined) Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
                 if (tab.board.chan.archiveUrl(tab.board.code) != null) Entry("View board archive") { browser.openArchive(tab) }
-                else if (tab.board.chan !is Archive) MissingItem("View board archive", "only for 4chan so far")
+                else if (tab.board.chan !is Archive && tab.board.chan !== Combined) MissingItem("View board archive", "only for 4chan so far")
                 if (tab.board.site == FOURCHAN || tab.board.chan is Archive) {
                     if (searchableArchives(tab.board.code).isNotEmpty()) Entry("Search in archives") { browser.openArchiveSearch(tab) }
                     else MissingItem("Search in archives", "no archive has this board")
@@ -346,8 +356,8 @@ private fun CatalogBar(
     }
     if (showHidden) {
         val code = tab.board.key
-        val hidden = tab.catalog.items.mapNotNull { post -> browser.threadHide(tab.board, post)?.let { post to it.onlyHide } }
-        HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.restoreThread(tab.board, it) } }) {
+        val hidden = tab.catalog.items.mapNotNull { post -> browser.threadHide(post.owner ?: tab.board, post)?.let { post to it.onlyHide } }
+        HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.restoreThread(it.owner ?: tab.board, it) } }) {
             showHidden = false
         }
     }
@@ -434,7 +444,8 @@ private fun Catalog(
 
 /** A thread in the catalog, or the line that is left of it when it is hidden. */
 @Composable
-private fun CatalogEntry(theme: KurobaTheme, browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
+private fun CatalogEntry(theme: KurobaTheme, browser: Browser, place: Board, post: Post, content: @Composable () -> Unit) {
+    val board = post.owner ?: place
     ThreadMenu(browser, board, post) {
         if (browser.isHidden(board, null, post)) {
             HiddenLine(theme, post, removed = false) { browser.restoreThread(board, post) }
@@ -481,6 +492,7 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
                         overText = true,
                         // A removed post takes no room but keeps its place, which others count on.
                         leaveOut = { tab.hidden[it.number] == false },
+                        marks = threadMarks(theme, browser, tab),
                     ) { ThreadPost(theme, browser, tab, it, isFound = found != null && posts.getOrNull(found) === it) }
                 }
                 NewPosts(theme, tab, Modifier.align(Alignment.BottomCenter))
@@ -518,6 +530,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
     var menu by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
+    var showMarks by remember { mutableStateOf(false) }
     val page = tab.board.chan.threadPage(tab.board.code, tab.number)
     PaneBar(theme, "${tab.board.label}  ${tab.title}", "${tab.posts.items.size} posts") {
         val marked = browser.bookmarks.find(tab.board.key, tab.number) != null
@@ -538,6 +551,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
                 }) { Text(title, fontSize = 14.sp) }
 
                 MissingItem("Reply")
+                Entry("Thread scrollbar highlights") { showMarks = true }
                 val kept = browser.savedThreads.find(tab.board.key, tab.number)
                 if (kept?.state == ThreadStatus.RUNNING) Entry("Stop thread download") { browser.savedThreads.stop(kept) }
                 else Entry("Start thread download") { browser.threadToSave = tab }
@@ -556,6 +570,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
         val hidden = tab.posts.items.mapNotNull { post -> tab.hidden[post.number]?.let { post to it } }
         HiddenList(theme, "posts", hidden, { chosen -> chosen.forEach { browser.restore(tab, it.number) } }) { showHidden = false }
     }
+    if (showMarks) MarksDialog(theme, browser.options) { showMarks = false }
     if (asking) {
         AskDialog(Ask.POST, { asking = false }) { text ->
             val number = text.trim().removePrefix(">>").toLongOrNull()
@@ -812,6 +827,7 @@ fun <T> ScrollingList(
     footer: (@Composable () -> Unit)? = null,
     overText: Boolean = false,
     leaveOut: (T) -> Boolean = { false },
+    marks: List<Pair<Int, Color>> = emptyList(),
     row: @Composable (T) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -823,6 +839,14 @@ fun <T> ScrollingList(
             }
             if (footer != null) item { footer() }
         }
-        VerticalScrollbar(rememberScrollbarAdapter(state), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        val bar = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        // KurobaEx's map of the thread: a coloured line for each post worth finding, beside the scrollbar.
+        if (marks.isNotEmpty()) Canvas(bar.width(10.dp)) {
+            val line = 3.dp.toPx()
+            for ((index, color) in marks) {
+                drawRect(color, Offset(0f, (size.height - line) * index / items.size.coerceAtLeast(1)), Size(size.width, line))
+            }
+        }
+        VerticalScrollbar(rememberScrollbarAdapter(state), bar)
     }
 }

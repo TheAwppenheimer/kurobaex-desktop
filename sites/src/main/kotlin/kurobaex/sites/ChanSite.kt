@@ -87,7 +87,7 @@ object Sites {
 
     fun byName(name: String): ChanSite =
         // A removed site of the person's own: its name is its address.
-        all.firstOrNull { it.name == name } ?: Vichan(name, "https://$name", emptyList())
+        all.firstOrNull { it.name == name } ?: Combined.takeIf { it.name == name } ?: Vichan(name, "https://$name", emptyList())
 
     /** Archives that keep a board of 4chan. The board may also be one of an archive, whose own archive is left out. */
     fun archivesOf(board: Board): List<Archive> =

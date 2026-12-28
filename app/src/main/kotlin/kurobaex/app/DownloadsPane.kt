@@ -315,13 +315,16 @@ private fun SavedThreadList(theme: KurobaTheme, browser: Browser) {
 
 /** The dialogs of this part. They can open over any screen, also over the viewer. */
 @Composable
-fun DownloadDialogs(theme: KurobaTheme, browser: Browser) {
+fun DownloadDialogs(theme: KurobaTheme, browser: Browser, themes: ThemeStore) {
     browser.saveDialog?.let { SaveOptionsDialog(theme, browser, it) { browser.saveDialog = null } }
     if (browser.downloads.resolving && browser.saveDialog == null) {
         val duplicates = browser.downloads.duplicates
         if (duplicates.isEmpty()) browser.downloads.resolving = false else ResolveDuplicates(theme, browser, duplicates)
     }
     if (browser.showFilters) FiltersDialog(theme, browser) { browser.showFilters = false }
+    if (browser.showCombined) CombinedDialog(theme, browser) { browser.showCombined = false }
+    if (browser.showThirdEye) ThirdEyeDialog(theme, browser.thirdEye) { browser.showThirdEye = false }
+    if (browser.showThemes) ThemesDialog(theme, browser, themes) { browser.showThemes = false }
     browser.imageSearch?.let { ImageSearchDialog(theme, browser, it) { browser.imageSearch = null } }
     if (browser.gestureSettings) GestureDialog(theme, browser.options) { browser.gestureSettings = false }
     if (browser.buttonSettings) {

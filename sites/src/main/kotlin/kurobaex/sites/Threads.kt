@@ -38,3 +38,17 @@ fun hiddenPosts(thread: Long, replies: Map<Long, List<Long>>, hides: Map<Long, P
     }
     return result
 }
+
+/** The posts this one answers, up to the start of the talk, and everything that was said in answer to it. */
+fun replyChain(post: Long, replies: Map<Long, List<Long>>): Set<Long> {
+    val quotes = HashMap<Long, MutableList<Long>>()
+    for ((quoted, answers) in replies) answers.forEach { quotes.getOrPut(it) { mutableListOf() }.add(quoted) }
+    val chain = sortedSetOf(post)
+    fun follow(links: Map<Long, List<Long>>) {
+        val left = ArrayDeque(listOf(post))
+        while (left.isNotEmpty()) links[left.removeFirst()].orEmpty().forEach { if (chain.add(it)) left.add(it) }
+    }
+    follow(quotes)
+    follow(replies)
+    return chain
+}

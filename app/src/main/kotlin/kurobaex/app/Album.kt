@@ -65,7 +65,7 @@ class AlbumState {
 /** All files of these posts, without those of hidden posts. */
 fun mediaItems(browser: Browser, board: Board, tab: ThreadTab?, posts: List<Post>): List<MediaItem> =
     posts.withIndex().flatMap { (place, post) ->
-        if (browser.isHidden(board, tab, post)) emptyList() else post.images.map { MediaItem(it, board, post.number, place, post.thread.takeIf { thread -> thread > 0 }) }
+        if (browser.isHidden(post.owner ?: board, tab, post)) emptyList() else post.images.map { MediaItem(it, post.owner ?: board, post.number, place, post.thread.takeIf { thread -> thread > 0 }) }
     }
 
 /** Every picture and video of a thread or a catalog. [tab] is null for a catalog. */
@@ -151,7 +151,7 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
         ContextMenuArea(items = {
             listOf(
                 ContextMenuItem(if (tab != null) "Go to post" else "Open the thread") {
-                    if (tab != null) tab.goTo = number else browser.openThread(board, number)
+                    if (tab != null) tab.goTo = number else browser.openThread(item.board ?: board, number)
                 },
                 ContextMenuItem("Select", ::toggle),
                 ContextMenuItem("Download file") { download(listOf(item)) },

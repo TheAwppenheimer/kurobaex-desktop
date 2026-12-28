@@ -76,6 +76,16 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val stayInTray = option("stay-in-tray", false)
     val backgroundMinutes = Amount("background-minutes", 5, 1..60, this)
 
+    val markMine = option("scrollbar-mine", true)
+    val markReplies = option("scrollbar-replies", true)
+    val markCrossThread = option("scrollbar-cross-thread", false)
+    val markDeleted = option("scrollbar-deleted", false)
+    val markHot = option("scrollbar-hot", false)
+
+    val youtubeTitles = option("titles-youtube", true)
+    val soundcloudTitles = option("titles-soundcloud", true)
+    val streamableTitles = option("titles-streamable", true)
+
     /** Off as in KurobaEx. */
     val watchFilters = option("watch-filters", false)
     val filterMinutes = Amount("filter-watch-minutes", 60, 5..720, this)

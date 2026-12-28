@@ -64,6 +64,8 @@ import kurobaex.sites.Sites
 import kurobaex.sites.Span
 import kurobaex.sites.SpanKind
 import kurobaex.sites.ThreadLink
+import kurobaex.sites.WebLink
+import kurobaex.sites.replyChain
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -74,7 +76,8 @@ private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZon
 
 /** The right-click menu of a thread in the catalog. */
 @Composable
-fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
+fun ThreadMenu(browser: Browser, place: Board, post: Post, content: @Composable () -> Unit) {
+    val board = post.owner ?: place
     val clipboard = LocalClipboardManager.current
     val page = board.chan.threadPage(board.code, post.number)
     val key = board.key
@@ -116,6 +119,8 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
                     browser.bookmarks.toggleMine(tab.board.key, tab.number, post.number)
                 },
                 // The first post is hidden from the catalog, together with its thread.
+                ContextMenuItem("Show the whole reply chain") { tab.showPosts(replyChain(post.number, tab.replies).toList()) }
+                    .takeIf { tab.replies[post.number] != null || post.spans.any { it.target is PostLink } },
                 ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
                 ContextMenuItem("Remove") { tab.hideQuestion = post.number to false }.takeIf { post.number != tab.number },
                 post.poster.trip?.let { ContextMenuItem("Filter this tripcode") { browser.filterBy(FilterPart.TRIPCODE, it) } },
@@ -146,6 +151,7 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, a
         PostThumbnail(browser, board, null, post.image, all, thumbnailSize(browser, post.image))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
+            post.owner?.let { Text(it.label, color = Color(theme.accent), fontSize = 12.sp) }
             Details(theme, browser, post, inCatalog = true)
             CatalogComment(theme, post, 8)
         }
@@ -182,7 +188,7 @@ fun CatalogCard(
     Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp).seenThread(browser, board, post)) {
         PostThumbnail(browser, board, null, post.image, all, Modifier.fillMaxWidth().height((130 * browser.options.thumbnails.value / 100).dp))
         Text(
-            "R: ${post.replies}  I: ${post.imageCount}" + flags(post),
+            listOfNotNull(post.owner?.label, "R: ${post.replies}", "I: ${post.imageCount}").joinToString("  ") + flags(post),
             Modifier.padding(top = 4.dp), color = Color(theme.textHint), fontSize = 12.sp,
         )
         Subject(theme, post)
@@ -207,6 +213,9 @@ fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post,
 @Composable
 private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean, mine: Set<Long>) {
     val marked = tab.highlighted == post.number || isFound
+    if (browser.thirdEye.on && post.images.isNotEmpty()) LaunchedEffect(post.number, post.images.size) {
+        browser.thirdEye.look(post).forEach { tab.addImage(post.number, it) }
+    }
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min)
             .background(if (marked) Color(theme.postHighlight) else Color.Transparent),
@@ -250,9 +259,11 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
                 SelectionContainer {
                     Column {
                         var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
-                        val text = remember(post, theme, revealed, tab.search, mine) {
+                        val titles = post.spans.mapNotNull { span -> (span.target as? WebLink)?.url?.let { url -> browser.linkTitles.of(url)?.let { url to it } } }.toMap()
+                        LaunchedEffect(post) { post.spans.forEach { span -> (span.target as? WebLink)?.let { browser.linkTitles.look(it.url) } } }
+                        val text = remember(post, theme, revealed, tab.search, mine, titles) {
                             commentText(
-                                theme, post.spans, tab.number, revealed, mine,
+                                theme, post.spans.map { span -> titles[(span.target as? WebLink)?.url]?.let { span.copy(text = it) } ?: span }, tab.number, revealed, mine,
                                 onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
                                 onLink = { browser.follow(tab, it) },
                             ).withFound(theme, tab.search)
@@ -461,7 +472,7 @@ private fun commentText(
 
 /** Threads that were opened before are dimmed in the catalog, as in KurobaEx. */
 private fun Modifier.seenThread(browser: Browser, board: Board, post: Post): Modifier {
-    val seen = browser.options.markSeenThreads.on && browser.places.find(board.key, post.number) != null
+    val seen = browser.options.markSeenThreads.on && browser.places.find((post.owner ?: board).key, post.number) != null
     return if (seen) alpha(0.6f) else this
 }
 

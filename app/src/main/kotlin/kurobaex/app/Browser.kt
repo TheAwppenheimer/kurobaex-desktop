@@ -44,6 +44,8 @@ import kurobaex.sites.PostLink
 import kurobaex.sites.ThreadLink
 import kurobaex.sites.Archive
 import kurobaex.sites.ChanSite
+import kurobaex.sites.Combined
+import kurobaex.sites.mixCatalogs
 import kurobaex.sites.DeadLink
 import kurobaex.sites.FOURCHAN
 import kurobaex.sites.Lynxchan
@@ -378,12 +380,49 @@ class Browser(
         tab.job?.cancel()
         val chan = tab.board.chan
         tab.job = load(tab.catalog.items, { tab.catalog = it }) {
+            if (chan === Combined) return@load readCombined(tab)
             val page = api(chan.catalogUrl(tab.board.code, 1), chan.catalogIsPage) { chan.readCatalog(it, tab.board) }
             tab.page = 1
             tab.pages = page.pages
             page.threads
         }
     }
+
+    private suspend fun readCombined(tab: BoardTab): List<Post> {
+        val parts = Combined.lists[tab.board.code].orEmpty().map(::boardByCode)
+        val found = mutableListOf<List<Post>>()
+        val problems = mutableListOf<String>()
+        for (part in parts) {
+            try {
+                found += api(part.chan.catalogUrl(part.code, 1), part.chan.catalogIsPage) { part.chan.readCatalog(it, part) }.threads.map { it.copy(owner = part) }
+                // Each board is shown as soon as it is here.
+                if (part != parts.last()) tab.catalog = Loadable(mixCatalogs(found), loading = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                problems += "${part.label}: ${error.message}"
+            }
+        }
+        if (found.isEmpty()) throw IOException(problems.joinToString("\n").ifEmpty { "This combined catalog no longer exists." })
+        if (problems.isNotEmpty()) notice = Notice("Some boards could not be loaded:\n${problems.joinToString("\n")}", null)
+        return mixCatalogs(found)
+    }
+
+    var showCombined by mutableStateOf(false)
+
+    fun saveCombined(lists: Map<String, List<String>>) {
+        Combined.lists = lists
+        save("combined-boards", Gson().toJson(lists))
+    }
+
+    init {
+        @Suppress("UNCHECKED_CAST")
+        val saved = runCatching { Gson().fromJson(options.saved["combined-boards"], Map::class.java) as? Map<String, List<String>> }.getOrNull()
+        Combined.lists = saved.orEmpty().filterValues { list -> list.all { it is String } }
+    }
+
+    val linkTitles = LinkTitles(options, File(dataFolder, "link-titles.json"), scope) { client() }
+    val thirdEye = ThirdEye(options) { client() }
 
     /** Adds the next page of a catalog, on sites that do not send all of it at once. */
     fun loadMore(tab: BoardTab) {
@@ -1049,6 +1088,11 @@ class Browser(
 
     /** Esc: closes the newest download dialog. Null when none is open. */
     fun closeDownloadDialog(): Boolean = when {
+        showCombined || showThirdEye || showThemes -> true.also {
+            showCombined = false
+            showThirdEye = false
+            showThemes = false
+        }
         showFilters -> true.also {
             showFilters = false
             newFilter = null
@@ -1063,7 +1107,9 @@ class Browser(
         threadToSave != null -> true.also { threadToSave = null }
         else -> false
     }
-    val downloadDialogOpen get() = showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
+    var showThirdEye by mutableStateOf(false)
+    var showThemes by mutableStateOf(false)
+    val downloadDialogOpen get() = showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
 
     val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
         val http = client()

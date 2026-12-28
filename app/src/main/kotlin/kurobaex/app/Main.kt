@@ -101,13 +101,11 @@ fun main(args: Array<String>) {
     val downloads = database.downloads()
     val store = if (smokeTest) DownloadStore(downloads, emptyList(), emptyList())
     else runBlocking { DownloadStore(downloads, downloads.files(), downloads.threads()) }
-    val savedTheme = saved["theme"]
     val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
     log.info("Started")
 
     application {
-        var theme by remember { mutableStateOf(Themes.byName(savedTheme)) }
         var proxy by remember { mutableStateOf(savedProxy) }
         var section by remember { mutableStateOf(Section.BROWSE) }
         var drawerOpen by remember { mutableStateOf(false) }
@@ -120,6 +118,9 @@ fun main(args: Array<String>) {
         fun save(key: String, value: String) {
             scope.launch { dao.put(SettingEntity(key, value)) }
         }
+
+        val themes = remember { ThemeStore(saved, ::save) }
+        val theme = themes.current
 
         val windowState = rememberWindowState(size = startSize(), position = WindowPosition(Alignment.Center))
         val browser = remember {
@@ -182,8 +183,7 @@ fun main(args: Array<String>) {
         }
 
         fun toggleTheme() {
-            theme = if (theme.isLight) Themes.Kuroneko else Themes.Shironeko
-            scope.launch { dao.put(SettingEntity("theme", theme.name)) }
+            themes.isLight = !themes.isLight
         }
 
         Window(
@@ -281,6 +281,7 @@ fun main(args: Array<String>) {
                     onSection = { section = it },
                     onDrawer = { drawerOpen = it },
                     onToggleTheme = ::toggleTheme,
+                    themes = themes,
                     onProxy = { newProxy ->
                         proxy = newProxy
                         scope.launch {

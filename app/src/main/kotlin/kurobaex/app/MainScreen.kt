@@ -104,6 +104,7 @@ fun MainScreen(
     onSection: (Section) -> Unit,
     onDrawer: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
+    themes: ThemeStore,
     onProxy: (ProxyConfig?) -> Unit,
 ) {
     KurobaMaterial(theme) {
@@ -122,7 +123,7 @@ fun MainScreen(
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
                     }
-                    DownloadDialogs(theme, browser)
+                    DownloadDialogs(theme, browser, themes)
                     if (drawerOpen) {
                         Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }
                     }
@@ -216,7 +217,10 @@ private fun SettingsPane(
         Button(onClick = { browser.showSites = true }) { Text("Sites (${browser.sites.active.size} turned on)") }
 
         Text("Appearance", color = Color(theme.accent))
-        Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
+            Button(onClick = { browser.showThemes = true }) { Text("Themes...") }
+        }
         AmountSlider("Thumbnail size", browser.options.thumbnails)
         AmountSlider("Size of everything", browser.options.zoom)
         OptionItem("Drag with the mouse to scroll, as on a touch screen", browser.options.dragToScroll)
@@ -248,6 +252,14 @@ private fun SettingsPane(
                 dismissButton = { TextButton(onClick = { askClear = false }) { Text("Do not") } },
             )
         }
+
+        Text("Links and pictures in posts", color = Color(theme.accent))
+        Column {
+            OptionItem("Show titles and lengths of YouTube links", browser.options.youtubeTitles)
+            OptionItem("Show titles and lengths of SoundCloud links", browser.options.soundcloudTitles)
+            OptionItem("Show titles and lengths of Streamable links", browser.options.streamableTitles)
+        }
+        Button(onClick = { browser.showThirdEye = true }) { Text("Third eye settings (${if (browser.thirdEye.on) "on" else "off"})") }
 
         Text("Filters", color = Color(theme.accent))
         Button(onClick = { browser.showFilters = true }) { Text("Filters (${browser.filters.all.size})") }

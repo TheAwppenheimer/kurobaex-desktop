@@ -77,6 +77,8 @@ data class Post(
     /** Where the post stands. Left out for posts that did not come from a site. */
     val board: String = "",
     val thread: Long = 0,
+    /** Only in combined catalogs: the board the thread is really on. */
+    val owner: Board? = null,
 ) {
     val images get() = listOfNotNull(image) + moreImages
 
