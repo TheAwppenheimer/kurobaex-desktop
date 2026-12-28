@@ -7,7 +7,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Dark and light built-in themes | 2: main colors only, not yet tried by a person |
 | 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works, with automatic refresh, unseen marks, deleted posts kept, reading place remembered |
 | Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
-| Search in a thread, thread menu | 2: marks and steps through results; no filter mode, third-party archives or download |
+| Search in a thread, thread menu | 2: marks and steps through results; no filter mode or download |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
 | Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |
@@ -21,7 +21,6 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Archives of 4chan (Desuarchive, 4plebs, b4k, Warosu, Fireden, Archive of Sins, Archived.Moe): browse, search, open deleted threads and posts | 2: tested only with made-up pages. Posts written on the archives themselves are left out. No preview of a thread in a popup |
 | Adding any vichan or LynxChan site by its address | 1, not in KurobaEx |
 | Several files in one post | 1 |
-| Archives: ArchivedMoe, ArchiveOfSins, B4k, DesuArchive, Fireden, 4plebs, Warosu | 3 |
 | Sites and archives marked dead in the original README | Left out (approved 26 Dec 2026) |
 | Site and board setup; catalog list, grid and staggered layouts | 3 |
 | Thread view, reply chains, quote popups, scrollbar post map | 3 |
