@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import kotlinx.coroutines.launch
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Archive
 import kurobaex.sites.ChanSite
 import kurobaex.sites.FOURCHAN
 import kurobaex.sites.Lynxchan
@@ -85,6 +86,13 @@ class SiteList(options: Options, private val save: (String, String) -> Unit) {
     fun choose(site: ChanSite) {
         site.active = true
         chosen = site.name
+        store()
+    }
+
+    /** Turns a site on without showing its boards. */
+    fun turnOn(site: ChanSite) {
+        if (site.active) return
+        site.active = true
         store()
     }
 
@@ -171,10 +179,16 @@ fun SitesDialog(theme: KurobaTheme, browser: Browser, onClose: () -> Unit) {
                 }
                 if (busy) Text("Looking at the site...", color = Color(theme.textHint), fontSize = 13.sp)
                 problem?.let { Text(it, color = Color(theme.error), fontSize = 13.sp) }
-                Text("Sites", Modifier.padding(top = 14.dp), color = Color(theme.accent))
                 val scroll = rememberScrollState()
-                Column(Modifier.heightIn(max = 340.dp).dragToScroll(scroll).verticalScroll(scroll)) {
-                    sites.all.forEach { site ->
+                Column(Modifier.heightIn(max = 360.dp).dragToScroll(scroll).verticalScroll(scroll)) {
+                    val (archives, boards) = sites.all.partition { it is Archive }
+                    (boards + archives).forEach { site ->
+                        val heading = when (site) {
+                            boards.first() -> "Sites"
+                            archives.first() -> "Archives of 4chan"
+                            else -> null
+                        }
+                        if (heading != null) Text(heading, Modifier.padding(top = 14.dp, bottom = 4.dp), color = Color(theme.accent))
                         Row(
                             Modifier.fillMaxWidth().clickable { sites.toggle(site) }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),

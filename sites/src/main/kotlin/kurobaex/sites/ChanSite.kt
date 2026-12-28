@@ -45,6 +45,10 @@ abstract class ChanSite(val name: String, val defaultAddress: String, private va
     /** The list of archived threads, or null when this app cannot read one. */
     open fun archiveUrl(board: String): String? = null
 
+    /** True when the address leads to a web page made for people, not to data. */
+    open val catalogIsPage get() = false
+    open val threadIsPage get() = false
+
     open fun boardPage(board: String) = "$address/$board/"
     open fun threadPage(board: String, thread: Long) = "$address/$board/res/$thread.html"
     open fun postPage(board: String, thread: Long, post: Long) = "${threadPage(board, thread)}#$post"
@@ -74,7 +78,7 @@ object Sites {
         Vichan("Wired-7", "https://wired-7.org", WIRED7),
         Vichan("370chan", "https://370ch.lt", CHAN370),
         Vichan("Diochan", "https://diochan.com", DIOCHAN),
-    )
+    ) + ARCHIVES
 
     /** Sites the person added by address. */
     var custom: List<ChanSite> = emptyList()
@@ -84,6 +88,11 @@ object Sites {
     fun byName(name: String): ChanSite =
         // A removed site of the person's own: its name is its address.
         all.firstOrNull { it.name == name } ?: Vichan(name, "https://$name", emptyList())
+
+    /** Archives that keep a board of 4chan. The board may also be one of an archive, whose own archive is left out. */
+    fun archivesOf(board: Board): List<Archive> =
+        if (board.site != FOURCHAN && board.chan !is Archive) emptyList()
+        else all.filterIsInstance<Archive>().filter { board.code in it.boardCodes && it.name != board.site }
 
     fun byHost(host: String): ChanSite? = all.firstOrNull { it.hasHost(host) }
 }

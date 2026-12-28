@@ -67,7 +67,7 @@ class AlbumState {
 /** All files of these posts, without those of hidden posts. */
 fun mediaItems(browser: Browser, board: Board, tab: ThreadTab?, posts: List<Post>): List<MediaItem> =
     posts.withIndex().flatMap { (place, post) ->
-        if (browser.isHidden(board, tab, post)) emptyList() else post.images.map { MediaItem(it, board, post.number, place) }
+        if (browser.isHidden(board, tab, post)) emptyList() else post.images.map { MediaItem(it, board, post.number, place, post.thread.takeIf { thread -> thread > 0 }) }
     }
 
 /** Every picture and video of a thread or a catalog. [tab] is null for a catalog. */

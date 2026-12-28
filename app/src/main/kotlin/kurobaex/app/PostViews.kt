@@ -57,6 +57,7 @@ import kurobaex.sites.Post
 import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
+import kurobaex.sites.Sites
 import kurobaex.sites.Span
 import kurobaex.sites.SpanKind
 import kurobaex.sites.ThreadLink
@@ -75,7 +76,7 @@ fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable 
     ContextMenuArea(
         items = {
             val marked = browser.bookmarks.find(key, post.number) != null
-            listOf(
+            listOfNotNull(
                 ContextMenuItem(if (marked) "Remove the bookmark" else "Bookmark") {
                     browser.toggleBookmark(key, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
                 },
@@ -89,6 +90,8 @@ fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable 
                 ContextMenuItem("Remove") {
                     browser.hides.put(key, post.number, post.number, PostHide(onlyHide = false, withReplies = false))
                 },
+                ContextMenuItem("Open in archive") { browser.askArchive(ArchiveWish(board, post.number)) }
+                    .takeIf { Sites.archivesOf(board).isNotEmpty() },
                 ContextMenuItem("Open in a browser") { browser.openWebsite(page) },
                 ContextMenuItem("Copy the link") { clipboard.setText(AnnotatedString(page)) },
             )
@@ -110,6 +113,8 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
                 // The first post is hidden from the catalog, together with its thread.
                 ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
                 ContextMenuItem("Remove") { tab.hideQuestion = post.number to false }.takeIf { post.number != tab.number },
+                ContextMenuItem("Open in archive") { browser.askArchive(ArchiveWish(tab.board, tab.number, post.number)) }
+                    .takeIf { Sites.archivesOf(tab.board).isNotEmpty() },
                 ContextMenuItem("Copy the post's text") {
                     clipboard.setText(AnnotatedString(post.text))
                 },
@@ -134,6 +139,22 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, a
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
             Details(theme, post, inCatalog = true)
+            CatalogComment(theme, post, 8)
+        }
+    }
+}
+
+/** A post that a search of an archive found. */
+@Composable
+fun FoundPost(theme: KurobaTheme, browser: Browser, board: Board, post: Post, all: List<Post>, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PostThumbnail(browser, board, null, post.image, all, thumbnailSize(browser, post.image))
+        Column(Modifier.weight(1f)) {
+            Subject(theme, post)
+            Details(theme, post, inCatalog = false)
             CatalogComment(theme, post, 8)
         }
     }

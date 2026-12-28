@@ -109,6 +109,7 @@ class MediaItem(
     val post: Long?,
     /** The post's place in the thread or catalog behind the viewer. */
     val place: Int? = null,
+    val thread: Long? = null,
 )
 
 /** What the viewer is showing: a list of files and a place in it. */
@@ -361,7 +362,7 @@ private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier
             if (board != null && post != null) {
                 IconAction("goto", "Go to post", Color.White, round, 26.dp) {
                     val tab = state.tab
-                    if (tab != null) tab.goTo = post else browser.openThread(board, post)
+                    if (tab != null) tab.goTo = post else browser.openThread(board, item.thread ?: post, post.takeIf { item.thread != null && item.thread != post })
                     onClose()
                 }
             }

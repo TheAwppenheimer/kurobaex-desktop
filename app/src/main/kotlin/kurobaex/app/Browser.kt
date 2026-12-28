@@ -38,7 +38,9 @@ import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import kurobaex.sites.ThreadLink
+import kurobaex.sites.Archive
 import kurobaex.sites.ChanSite
+import kurobaex.sites.DeadLink
 import kurobaex.sites.FOURCHAN
 import kurobaex.sites.Lynxchan
 import kurobaex.sites.PageGone
@@ -240,7 +242,10 @@ class Browser(
         boardJobs[name]?.cancel()
         val old = boardLists[name]?.items.orEmpty()
         if (site.boardsUrl(1) == null) {
-            boardLists[name] = Loadable(site.builtInBoards)
+            // The archives keep boards of 4chan, so its list knows their names.
+            if (site is Archive && boardLists[FOURCHAN] == null) keptBoards(Sites.byName(FOURCHAN))
+            val names = if (site is Archive) boardLists[FOURCHAN]?.items.orEmpty().associateBy { it.code } else emptyMap()
+            boardLists[name] = Loadable(site.builtInBoards.map { it.copy(title = it.title.ifEmpty { names[it.code]?.title.orEmpty() }) })
             return
         }
         boardLists[name] = Loadable(old, loading = true)
@@ -353,7 +358,7 @@ class Browser(
         tab.job?.cancel()
         val chan = tab.board.chan
         tab.job = load(tab.catalog.items, { tab.catalog = it }) {
-            val page = api(chan.catalogUrl(tab.board.code, 1)) { chan.readCatalog(it, tab.board) }
+            val page = api(chan.catalogUrl(tab.board.code, 1), chan.catalogIsPage) { chan.readCatalog(it, tab.board) }
             tab.page = 1
             tab.pages = page.pages
             page.threads
@@ -367,7 +372,7 @@ class Browser(
         val before = tab.catalog.items
         tab.job = load(before, { tab.catalog = it }) {
             val next = tab.page + 1
-            val page = api(chan.catalogUrl(tab.board.code, next)) { chan.readCatalog(it, tab.board) }
+            val page = api(chan.catalogUrl(tab.board.code, next), chan.catalogIsPage) { chan.readCatalog(it, tab.board) }
             tab.page = next
             tab.pages = page.pages
             // Threads move between pages while someone reads.
@@ -405,6 +410,7 @@ class Browser(
             thread?.album != null -> if (thread.album?.selected != null) thread.album?.selected = null else thread.album = null
             board?.album != null -> if (board.album?.selected != null) board.album?.selected = null else board.album = null
             board?.archive != null -> board.archive = null
+            board?.archiveSearch != null -> board.archiveSearch = null
             else -> return false
         }
         return true
@@ -449,7 +455,7 @@ class Browser(
         val here = activeBoard?.board?.site ?: sites.current.name
         when (val target = parseIdentifier(text, activeBoard?.board?.code)) {
             is BoardLink -> openBoard(boardByCode(boardKey(target.site ?: here, target.board)))
-            is ThreadLink -> openThread(boardByCode(boardKey(target.site ?: here, target.board)), target.thread, target.post)
+            is ThreadLink -> openLinked(boardByCode(boardKey(target.site ?: here, target.board)), target.thread, target.post)
             else -> return false
         }
         return true
@@ -531,7 +537,7 @@ class Browser(
             try {
                 val fresh = changed(
                     tab.board.chan.threadUrl(tab.board.code, tab.number), tab.lastChanged.takeIf { previous.isNotEmpty() },
-                    onTime = { tab.lastChanged = it },
+                    onTime = { tab.lastChanged = it }, isPage = tab.board.chan.threadIsPage,
                 ) { tab.board.chan.readThread(it, tab.board) }
                 val posts = if (fresh == null) previous else mergePosts(previous, fresh)
                 posts.firstOrNull()?.let {
@@ -684,7 +690,7 @@ class Browser(
         var changedAt = old.lastChanged
         val board = boardByCode(old.board)
         val result = runCatching {
-            changed(board.chan.threadUrl(board.code, old.thread), old.lastChanged.takeIf { old.fetched }, { changedAt = it }) {
+            changed(board.chan.threadUrl(board.code, old.thread), old.lastChanged.takeIf { old.fetched }, { changedAt = it }, board.chan.threadIsPage) {
                 board.chan.readThread(it, board)
             }
         }
@@ -772,11 +778,89 @@ class Browser(
             is ThreadLink -> {
                 val key = boardKey(target.site ?: tab.board.site, target.board)
                 val post = target.post
-                if (key != tab.board.key || target.thread != tab.number) openThread(boardByCode(key), target.thread, post)
+                if (key != tab.board.key || target.thread != tab.number) openLinked(boardByCode(key), target.thread, post)
                 else tab.showPosts(listOf(post ?: target.thread))
+            }
+            is DeadLink -> {
+                val board = target.board?.let { boardByCode(boardKey(tab.board.site, it)) } ?: tab.board
+                askArchive(ArchiveWish(board, null, target.post, guess = tab.number.takeIf { board.key == tab.board.key }))
             }
             is BoardLink -> openBoard(boardByCode(boardKey(target.site ?: tab.board.site, target.board)))
             is WebLink -> openWebsite(target.url)
+        }
+    }
+
+    // ---- archives of deleted threads
+
+    /** Set while the person chooses an archive. */
+    var archiveWish by mutableStateOf<ArchiveWish?>(null)
+    var notice by mutableStateOf<Notice?>(null)
+
+    fun askArchive(wish: ArchiveWish) {
+        val archives = Sites.archivesOf(wish.board)
+        when (archives.size) {
+            0 -> notice = Notice("No archive keeps ${wish.board.label}")
+            1 -> openInArchive(archives[0], wish)
+            else -> archiveWish = wish
+        }
+    }
+
+    fun openInArchive(archive: Archive, wish: ArchiveWish) {
+        archiveWish = null
+        sites.turnOn(archive)
+        openLinked(boardByCode(boardKey(archive.name, wish.board.code)), wish.thread ?: 0, wish.post, wish.guess)
+    }
+
+    /** Opens a thread. When [thread] is 0 the archive is asked first which thread the post is in. */
+    private fun openLinked(board: Board, thread: Long, post: Long?, guess: Long? = null) {
+        if (thread != 0L) return openThread(board, thread, post)
+        val archive = board.chan as? Archive ?: return
+        val address = archive.postUrl(board.code, post ?: return)
+        if (address == null) {
+            if (guess != null) openThread(board, guess, post)
+            else notice = Notice("${archive.nickname} cannot look up a single post. Try another archive.")
+            return
+        }
+        scope.launch {
+            try {
+                val found = api(address, read = archive::readThreadOfPost)
+                if (found != null) openThread(board, found, post) else notice = Notice("${archive.nickname} does not have post No.$post.")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: PageGone) {
+                notice = Notice("${archive.nickname} does not have post No.$post. Another archive may have it.")
+            } catch (error: Exception) {
+                val check = (error as? BrowserCheckNeeded)?.url
+                notice = Notice("${archive.nickname}: ${error.message}", check) { openLinked(board, 0, post, guess) }
+            }
+        }
+    }
+
+    fun openArchiveSearch(tab: BoardTab) {
+        tab.archiveSearch = ArchiveSearch(tab.board.code, start = tab.board.site)
+    }
+
+    fun searchArchive(tab: BoardTab, more: Boolean) {
+        val search = tab.archiveSearch ?: return
+        if (search.text.isBlank() && search.subject.isBlank()) return
+        val archive = if (more) search.board?.chan as? Archive ?: return else search.archive
+        sites.turnOn(archive)
+        val board = boardByCode(boardKey(archive.name, tab.board.code))
+        if (!more) {
+            search.page = 0
+            search.board = board
+            search.hasMore = false
+            search.note = null
+        }
+        val before = if (more) search.results.items else emptyList()
+        search.job?.cancel()
+        search.job = load(before, { search.results = it }) {
+            val next = search.page + 1
+            val page = api(archive.searchUrl(board.code, search.text, search.subject, next), isPage = true) { archive.readSearch(it, board, next) }
+            search.page = next
+            search.hasMore = page.hasMore && page.posts.isNotEmpty()
+            search.note = page.note
+            (before + page.posts).distinctBy { it.number }
         }
     }
 
@@ -786,6 +870,7 @@ class Browser(
         when {
             choosingBoard || catalog == null -> loadBoards()
             catalog.archive != null -> loadArchive(catalog)
+            catalog.archiveSearch != null -> searchArchive(catalog, more = false)
             else -> reloadCatalog(catalog)
         }
         activeTab?.let(::reloadThread)

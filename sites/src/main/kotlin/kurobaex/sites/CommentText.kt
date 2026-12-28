@@ -11,8 +11,10 @@ enum class SpanKind { PLAIN, GREENTEXT, QUOTE, DEAD_QUOTE, LINK, SPOILER, HEADIN
 /** Where a click leads. */
 sealed interface LinkTarget
 data class PostLink(val post: Long) : LinkTarget
-/** [site] is null for a link within the same site. */
+/** [site] is null for a link within the same site. [thread] is 0 when only the post is known. */
 data class ThreadLink(val board: String, val thread: Long, val post: Long?, val site: String? = null) : LinkTarget
+/** A quote of a post that 4chan has deleted. Only an archive may still have it. */
+data class DeadLink(val board: String?, val post: Long) : LinkTarget
 data class BoardLink(val board: String, val site: String? = null) : LinkTarget
 data class WebLink(val url: String) : LinkTarget
 
@@ -27,7 +29,11 @@ data class Span(
 
 private val postHref = Regex("""#[pq]?(\d+)""")
 private val fullHref = Regex("""(?:https?:)?//([^/?#]+)(/.*)?""")
-private val threadPath = Regex("""/([^/]+)/(?:arch/)?(?:[\d-]+/)?(?:thread|res)/(\d+)(?:\.html|/[^#]*)?(?:#[pq]?(\d+))?""")
+private val threadPath = Regex("""/([^/]+)/(?:arch/)?(?:[\d-]+/)?(?:thread|res)/S?(\d+)(?:\.html|/[^#]*)?(?:#[pq]?(\d+)(?:_\d+)?)?""")
+
+/** Archives link to posts without naming the thread. */
+private val postPath = Regex("""/([^/]+)/post/(\d+)(?:_\d+)?/?""")
+private val deadText = Regex(""">>(?:>/(\w+)/)?(\d+)""")
 private val boardPath = Regex("""/([^/?#.]+)/(?:catalog(?:\.html)?|index\.html)?(?:#.*)?""")
 private val webAddress = Regex("""https?://[^\s<>"]+""")
 
@@ -41,6 +47,9 @@ fun linkTarget(href: String): LinkTarget? {
         threadPath.matchEntire(path)?.let { match ->
             val (board, thread, post) = match.destructured
             return ThreadLink(decoded(board), thread.toLongOrNull() ?: return null, post.toLongOrNull(), site?.name)
+        }
+        postPath.matchEntire(path)?.let { match ->
+            return ThreadLink(decoded(match.groupValues[1]), 0, match.groupValues[2].toLongOrNull() ?: return null, site?.name)
         }
         boardPath.matchEntire(path)?.let { return BoardLink(decoded(it.groupValues[1]), site?.name) }
     }
@@ -83,7 +92,13 @@ fun commentSpans(html: String?): List<Span> {
         if (tag == "script" || tag == "style") return
         val classes = node.classNames().map { it.lowercase() }
         val spoiler = outer.kind == SpanKind.SPOILER || tag == "s" || "spoiler" in classes
-        val target = if (tag == "a") linkTarget(node.attr("href")) else null
+        val target = when {
+            tag == "a" -> linkTarget(node.attr("href"))
+            "deadlink" in classes -> deadText.matchEntire(node.text().trim())?.let { match ->
+                match.groupValues[2].toLongOrNull()?.let { DeadLink(match.groupValues[1].ifEmpty { null }, it) }
+            }
+            else -> null
+        }
         val heading = classes.any { it in headings }
         val kind = when {
             spoiler -> SpanKind.SPOILER

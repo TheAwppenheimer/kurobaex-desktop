@@ -8,7 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kurobaex.core.GroupMatcher
 import kurobaex.core.MatcherPart
+import kurobaex.sites.Archive
 import kurobaex.sites.Board
+import kurobaex.sites.Sites
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.PostHide
@@ -137,6 +139,7 @@ suspend fun runSmokeTest(
         checkListsAndAlbums(browser, tab, board, root, pages, window, screenshots, showView, showSection)
 
         checkOtherSites(browser, tab, root, pages, screenshots)
+        checkArchives(browser, tab, root, pages, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -558,4 +561,78 @@ private suspend fun checkOtherSites(browser: Browser, before: ThreadTab, root: S
     browser.activate(homeBoard)
     browser.activate(before)
     println("Smoke: other sites ok")
+}
+
+/** A deleted thread and a deleted post are opened from a made-up archive, which is also browsed and searched. */
+private suspend fun checkArchives(browser: Browser, before: ThreadTab, root: String, pages: MutableMap<String, String>, screenshots: Boolean) {
+    val homeBoard = browser.activeBoard!!
+    val archive = Sites.byName("desuarchive.org") as Archive
+    val realAddress = archive.address
+    val realApi = Chan4.api
+    archive.address = root
+    Chan4.api = "$root/api"
+    val media = """{"spoiler":"0","media_orig":"1.png","media_filename_processed":"a cat.png","media_w":"640","media_h":"480",""" +
+        """"media_size":"39000","banned":"0","media_link":"/sample.png","thumb_link":"/sample.png"}"""
+    pages["/_/api/chan/thread/"] = """{"700":{"op":{"num":"700","op":"1","timestamp":1700000000,"title_processed":"A deleted thread",
+        "comment_processed":"Made-up text from the archive","media":$media},"posts":{"701":{"num":"701","op":"0","timestamp":1700000100,"deleted":"1",
+        "comment_processed":"<span class=\"greentext\"><a href=\"$root/g/thread/700/#700\">&gt;&gt;700</a></span><br />\nThis post was deleted","media":null}}}}"""
+    pages["/_/api/chan/post/"] = """{"num":"701","thread_num":"700"}"""
+    val board = Board("g", "Technology", true, -1)
+
+    browser.openThread(board, 700)
+    val gone = browser.activeTab!!
+    until("the thread to be gone") { gone.gone && !gone.posts.loading }
+    browser.askArchive(ArchiveWish(board, 700))
+    delay(1_000)
+    if (screenshots) screenshot("archivechoice")
+    val wish = browser.archiveWish ?: error("No archive was offered")
+    browser.openInArchive(archive, wish)
+    val copy = browser.activeTab!!
+    check(copy != gone && copy.board.key == "desuarchive.org/g") { "The archive was not opened" }
+    until("the thread from the archive") { copy.posts.items.size == 2 }
+    check(copy.replies == mapOf(700L to listOf(701L)) && !copy.canRefresh) { "The archived thread was not understood" }
+    delay(1_000)
+    if (screenshots) screenshot("archivethread")
+
+    // A deleted post that is quoted somewhere: only its number is known.
+    browser.activate(before)
+    browser.openInArchive(archive, ArchiveWish(board, null, 701))
+    until("the thread of the deleted post") { browser.activeTab == copy && copy.highlighted == 701L }
+    pages["/_/api/chan/post/"] = """{"error":"Post not found."}"""
+    browser.openInArchive(archive, ArchiveWish(board, null, 5))
+    until("a missing post to be told") { browser.notice != null }
+    browser.notice = null
+
+    val box = """<div class="thread_image_box"><a href="/sample.png" class="thread_image_link"><img src="/sample.png"></a><div class="post_file">38KiB, 640x480</div></div>"""
+    fun article(kind: String, number: Int) = """<article class="$kind doc_id_1" id="$number">$box<header><h2 class="post_title">Found $number</h2>
+        <a data-function="quote" href="$root/g/thread/700/#q$number">No</a><time datetime="2026-01-01T00:00:10+00:00"></time></header><div class="text">Made-up text</div></article>"""
+    pages["/g/"] = article("clearfix thread", 700) + article("clearfix thread", 650)
+    pages["/g/page/2/"] = article("clearfix thread", 600)
+    pages["/g/page/3/"] = "<p>No threads</p>"
+    browser.openBoard(copy.board)
+    val catalog = browser.activeBoard!!
+    until("all pages of the archive") { catalog.catalog.items.map { it.number } == listOf(700L, 650L, 600L) && catalog.pages == 0 }
+    pages["/g/search/text/a cat/page/1/"] = article("post", 701) + """<div class="paginate"><a href="/g/search/text/a%20cat/page/2/">2</a></div>"""
+    pages["/g/search/text/a cat/page/2/"] = article("post", 702)
+    browser.openArchiveSearch(catalog)
+    val search = catalog.archiveSearch!!
+    check(search.archive == archive) { "The search starts in another archive" }
+    search.text = "a cat"
+    browser.searchArchive(catalog, more = false)
+    until("the search") { search.results.items.size == 1 && search.hasMore }
+    browser.searchArchive(catalog, more = true)
+    until("more results") { search.results.items.map { it.number to it.thread } == listOf(701L to 700L, 702L to 700L) }
+    delay(1_000)
+    if (screenshots) screenshot("archivesearch")
+
+    pages.keys.filter { it.startsWith("/_/") || it.startsWith("/g/") }.forEach(pages::remove)
+    browser.closeTab(copy)
+    browser.closeTab(gone)
+    browser.closeBoard(catalog)
+    browser.sites.toggle(archive)
+    archive.address = realAddress
+    Chan4.api = realApi
+    browser.activate(homeBoard)
+    browser.activate(before)
+    println("Smoke: archives ok")
 }

@@ -34,6 +34,7 @@ class BoardTab(val board: Board) {
 
     /** Shown instead of the catalog while they are not null. */
     var archive by mutableStateOf<BoardArchive?>(null)
+    var archiveSearch by mutableStateOf<ArchiveSearch?>(null)
     var album by mutableStateOf<AlbumState?>(null)
     val listState = LazyListState()
     val gridState = LazyGridState()

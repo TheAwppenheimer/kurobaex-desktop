@@ -114,6 +114,7 @@ fun MainScreen(
                             SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
                         else -> SplitPanes(theme, section, browser, catalogView, !minimized, { onSection(Section.BROWSE) }, onCatalogView)
                     }
+                    ArchiveDialogs(theme, browser)
                     if (browser.showSites) SitesDialog(theme, browser) { browser.showSites = false }
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }

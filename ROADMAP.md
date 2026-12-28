@@ -29,5 +29,5 @@
 - [x] Bookmarks with watching, groups and notifications
 - [x] Board archive, hidden threads and posts, albums, drag to scroll
 - [x] All boards sites: Dvach, LynxChan and vichan families; sites can be added by address
-- [ ] Archives (FoolFuuka and Fuuka), also for opening deleted 4chan threads
+- [x] Archives (FoolFuuka and Fuuka), also for opening deleted 4chan threads
 - [ ] Country flags, tripcodes and other post details

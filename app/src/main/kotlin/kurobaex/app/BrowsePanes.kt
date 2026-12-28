@@ -34,6 +34,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
@@ -80,7 +81,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Archive
 import kurobaex.sites.Board
+import kurobaex.sites.FOURCHAN
+import kurobaex.sites.Sites
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Post
 import kurobaex.sites.matchesSearch
@@ -172,6 +176,10 @@ fun CatalogPane(
             ArchivePane(theme, browser, tab, it)
             return@Column
         }
+        tab.archiveSearch?.let {
+            ArchiveSearchPane(theme, browser, tab, it)
+            return@Column
+        }
         val hides = browser.hides
         val removed = tab.catalog.items.filter { hides.ofThread(board.key, it.number)?.onlyHide == false }
         val threads = remember(tab.catalog.items, browser.order, tab.search, removed) {
@@ -253,8 +261,10 @@ private fun BoardList(theme: KurobaTheme, browser: Browser) {
 private fun CatalogEnd(theme: KurobaTheme, browser: Browser, tab: BoardTab) {
     val waits = tab.search.isNullOrBlank() && tab.catalog.error == null
     LaunchedEffect(tab.page, tab.catalog.loading, waits) { if (waits) browser.loadMore(tab) }
+    // Archives have no last page.
+    val which = "page ${tab.page + 1}" + if (tab.pages == Int.MAX_VALUE) "" else " of ${tab.pages}"
     Text(
-        if (tab.catalog.loading) "Loading page ${tab.page + 1} of ${tab.pages}..." else "Load page ${tab.page + 1} of ${tab.pages}",
+        if (tab.catalog.loading) "Loading $which..." else "Load $which",
         Modifier.fillMaxWidth().clickable { browser.loadMore(tab) }.padding(16.dp),
         color = Color(theme.textHint), textAlign = TextAlign.Center,
     )
@@ -306,7 +316,11 @@ private fun CatalogBar(
                 Entry("Open media (image/video) by url") { asking = Ask.MEDIA }
                 Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
                 if (tab.board.chan.archiveUrl(tab.board.code) != null) Entry("View board archive") { browser.openArchive(tab) }
-                else MissingItem("View board archive", "only for 4chan so far")
+                else if (tab.board.chan !is Archive) MissingItem("View board archive", "only for 4chan so far")
+                if (tab.board.site == FOURCHAN || tab.board.chan is Archive) {
+                    if (searchableArchives(tab.board.code).isNotEmpty()) Entry("Search in archives") { browser.openArchiveSearch(tab) }
+                    else MissingItem("Search in archives", "no archive has this board")
+                }
                 Entry("View manually hidden/removed threads") { showHidden = true }
                 Entry("Top") { scope.launch { tab.scrollTo(view, 0) } }
                 Entry("Bottom") { scope.launch { tab.scrollTo(view, tab.catalog.items.lastIndex.coerceAtLeast(0)) } }
@@ -452,6 +466,7 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
                     // Once posts are on screen, loading and problems are told at the end of the list instead.
                     if (posts.isEmpty() || tab.posts.checkUrl != null) {
                         Content(theme, browser, tab.posts, { browser.reloadThread(tab) }) {}
+                        if (tab.gone) OpenInArchive(browser, tab)
                     }
                     val found = tab.found.getOrNull(tab.foundPlace)
                     ScrollingList(
@@ -519,7 +534,8 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
                 MissingItem("Reply")
                 MissingItem("Start thread download")
                 Entry("View manually hidden/removed posts") { showHidden = true }
-                MissingItem("Open in archive")
+                if (Sites.archivesOf(tab.board).isEmpty()) MissingItem("Open in archive", "no archive has this board")
+                else Entry("Open in archive") { browser.askArchive(ArchiveWish(tab.board, tab.number)) }
                 Entry("Open in a browser") { browser.openWebsite(page) }
                 Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
                 Entry("Go to post") { asking = true }
@@ -624,11 +640,21 @@ private fun ThreadStatus(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
             add("${tab.posts.items.size - 1}R / ${tab.posts.items.drop(1).sumOf { it.images.size }}I$people")
         }
     }
-    Text(
-        lines.joinToString("\n"),
-        Modifier.fillMaxWidth().clickable { browser.reloadThread(tab) }.padding(24.dp),
-        color = Color(theme.textSecondary), textAlign = TextAlign.Center,
-    )
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            lines.joinToString("\n"),
+            Modifier.fillMaxWidth().clickable { browser.reloadThread(tab) }.padding(24.dp),
+            color = Color(theme.textSecondary), textAlign = TextAlign.Center,
+        )
+        if (tab.gone) OpenInArchive(browser, tab)
+    }
+}
+
+/** For a thread that is gone. */
+@Composable
+private fun OpenInArchive(browser: Browser, tab: ThreadTab) {
+    if (Sites.archivesOf(tab.board).isEmpty()) return
+    Button(onClick = { browser.askArchive(ArchiveWish(tab.board, tab.number)) }, Modifier.padding(12.dp)) { Text("Open in archive") }
 }
 
 /** "3 new posts - View", after a refresh brought posts that are further down. */
