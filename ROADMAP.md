@@ -4,8 +4,8 @@
 | --- | --- |
 | 1 Research and architecture | Approved 26 Dec 2026 |
 | 2 Foundation | Done 26 Dec 2026 |
-| 3 Browsing | Built 28 Dec 2026; waiting for the user to try it |
-| 4 Media | Waiting |
+| 3 Browsing | Done 28 Dec 2026; the user has not yet reported on other sites, archives and post details |
+| 4 Media | In progress |
 | 5 User features | Waiting |
 | 6 Posting | Waiting |
 | 7 Advanced | Waiting |
@@ -31,3 +31,10 @@
 - [x] All boards sites: Dvach, LynxChan and vichan families; sites can be added by address
 - [x] Archives (FoolFuuka and Fuuka), also for opening deleted 4chan threads
 - [x] Country flags, tripcodes and other post details
+
+## Milestone 4
+- [x] Download queue with retry, file and folder names, duplicates
+- [x] Thread downloader, local thread archive, export
+- [ ] Sound posts
+- [ ] Image search
+- [ ] Viewer gestures and button order

@@ -744,8 +744,8 @@ private suspend fun checkSavedThreads(
     }
     fun names(zip: String) = java.util.zip.ZipFile(File(target, zip)).use { file -> file.entries().asSequence().map { it.name }.sorted().toList() }
     val media = listOf("1001.png", "1002.png", "thumbs/1001s.jpg", "thumbs/1002s.jpg")
-    check(names("test_950.zip") == media + listOf("thread.css", "thread_data.html")) { "Wrong web page: ${names("test_950.zip")}" }
-    check(names("test_950_json.zip") == media + "thread_data.json") { "Wrong JSON: ${names("test_950_json.zip")}" }
+    check(names("test_950.zip") == (media + listOf("thread.css", "thread_data.html")).sorted()) { "Wrong web page: ${names("test_950.zip")}" }
+    check(names("test_950_json.zip") == (media + "thread_data.json").sorted()) { "Wrong JSON: ${names("test_950_json.zip")}" }
     check(File(target, "test_950").list()!!.sorted() == listOf("1001.png", "1002.png")) { "Wrong media" }
 
     browser.closeTab(offline)

@@ -144,7 +144,7 @@ private fun FileList(theme: KurobaTheme, browser: Browser) {
                     val tint = Color(theme.textPrimary)
                     when (file.state) {
                         Saving.FAILED -> IconAction("reload", "Try again", tint) { downloads.retry(listOf(file)) }
-                        Saving.DONE, Saving.SKIPPED -> TextButton(onClick = { browser.openFolder(file.folder) }) { Text("Open folder") }
+                        Saving.DONE, Saving.SKIPPED -> TextButton(onClick = { browser.openFolder(file.folder) }) { Text("Folder") }
                         else -> Unit
                     }
                     IconAction("clear", if (file.state.isActive) "Cancel" else "Remove from this list", tint) { downloads.remove(file) }

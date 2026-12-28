@@ -7,7 +7,7 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Dark and light built-in themes | 2: main colors only |
 | 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works, with automatic refresh, unseen marks, deleted posts kept, reading place remembered |
 | Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: tried on the user's PC |
-| Search in a thread, thread menu | 2: marks and steps through results; no filter mode or download |
+| Search in a thread, thread menu | 2: marks and steps through results; no filter mode |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login |
 | Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; tried on the user's PC |
@@ -33,7 +33,8 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Albums of catalogs and threads, with selection and download | 1 |
 | Sound posts (play and create) | 3 |
 | Browser window for security checks | 2: tested with a test page only, not a real Cloudflare check |
-| Download queue, retry, duplicates; thread downloader and export (HTML, JSON, media) | 3 |
+| Download queue, retry, duplicates | 1: three files at once, kept over a restart, names, folders and the question about duplicates as in the original; the folder window is Java's, not the newest Windows one |
+| Thread downloader, local thread archive, export (HTML, JSON, media) | 1: no "metered network" option, as the app cannot tell what a connection costs; no start from the bookmarks screen |
 | Cache limits, image search, Third Eye | 3 |
 | Replies, new threads, queue, attachments, re-encoding, Catbox upload | 3 |
 | Captchas, proof-of-work, 2captcha, passcode login, email verification | 3 |
