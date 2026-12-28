@@ -7,7 +7,7 @@ private val reserved = Regex("(?i)(con|prn|aux|nul|com\\d|lpt\\d)(\\..*)?")
 /** Turns a name chosen by a stranger on the internet into one that is safe to save on Windows. */
 fun safeName(name: String): String {
     val clean = name.map { if (it < ' ' || it in "<>:\"/\\|?*") '_' else it }.joinToString("")
-        .take(120).trim().trimEnd('.', ' ')
+        .take(180).trim().trimEnd('.', ' ')
     return if (clean.isEmpty() || reserved.matches(clean)) "_$clean" else clean
 }
 

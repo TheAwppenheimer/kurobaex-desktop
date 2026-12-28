@@ -922,6 +922,18 @@ class Browser(
         return withContext(Dispatchers.IO) { media.get(http, url) }
     }
 
+    /** For the build check, which has its own server for sounds. */
+    var soundAddress: (String) -> String = { it }
+
+    /**
+     * A sound linked in a file name. Unlike KurobaEx it goes through the proxy too, so there is nothing to warn about.
+     * The file host gets no cookies.
+     */
+    suspend fun soundFile(url: String, onShare: (Float) -> Unit): File {
+        val http = httpClient(proxy())
+        return runInterruptible(Dispatchers.IO) { media.getSound(http, soundAddress(url), onShare) }
+    }
+
     fun forgetMedia(url: String) = media.remove(url)
 
     // ---- downloads

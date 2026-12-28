@@ -18,7 +18,11 @@ class MediaCache(private val folder: File) {
 
     /** Blocking: call on a background thread. Two callers wanting the same file share one download. */
     fun get(client: OkHttpClient, url: String): File =
-        synchronized(downloads.computeIfAbsent(url) { Any() }) { find(client, url) }
+        synchronized(downloads.computeIfAbsent(url) { Any() }) { find(url) { fetchFile(client, url, it) } }
+
+    /** The same for a sound that a file name links to. */
+    fun getSound(client: OkHttpClient, url: String, onShare: (Float) -> Unit): File =
+        synchronized(downloads.computeIfAbsent(url) { Any() }) { find(url) { fetchSound(client, url, it, onShare) } }
 
     /** The file if it is here already. */
     fun find(url: String): File? = fileFor(url).takeIf { it.exists() }
@@ -27,13 +31,13 @@ class MediaCache(private val folder: File) {
         fileFor(url).delete()
     }
 
-    private fun find(client: OkHttpClient, url: String): File {
+    private fun find(url: String, fetch: (File) -> Unit): File {
         val file = fileFor(url)
         if (file.exists()) {
             file.setLastModified(System.currentTimeMillis())
             return file
         }
-        fetchFile(client, url, file)
+        fetch(file)
         trim(keep = file)
         return file
     }
@@ -77,6 +81,35 @@ fun fetchFile(client: OkHttpClient, url: String, target: File, onBytes: (Long) -
             }
         }
     }
+}
+
+private const val MAX_SOUND = 100L * 1024 * 1024
+
+/** Sounds come from file hosts that strangers chose, so what arrives is looked at more closely. The limits are KurobaEx's. */
+fun fetchSound(client: OkHttpClient, url: String, target: File, onShare: (Float) -> Unit) = writeWhole(target) { partial ->
+    client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 KurobaEx-Desktop").build()).execute().use { response ->
+        if (response.code == 404) throw FileGone()
+        if (!response.isSuccessful) throw IOException("Server answered ${response.code}")
+        if (response.body.contentType()?.type == "text") throw IOException("The link does not lead to a sound.")
+        val length = response.body.contentLength()
+        if (length > MAX_SOUND) throw IOException("The sound is too big.")
+        partial.outputStream().use { output ->
+            val input = response.body.byteStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MAX_SOUND) throw IOException("The sound is too big.")
+                output.write(buffer, 0, count)
+                if (length > 0) onShare(total.toFloat() / length)
+            }
+        }
+    }
+    // A playlist would make the player open further addresses. Those are plain text, and sounds never are.
+    val start = partial.inputStream().use { it.readNBytes(64) }
+    if (start.all { it in 32..126 || it.toInt() == 10 || it.toInt() == 13 || it.toInt() == 9 }) throw IOException("The link does not lead to a sound.")
 }
 
 /** Lets [write] fill a file beside [target] and then gives it the right name, so nobody ever sees half a file. */

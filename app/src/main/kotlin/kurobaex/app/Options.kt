@@ -105,6 +105,9 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
 
     val transparency = option("viewer-transparency", false)
     val revealSpoilers = option("viewer-reveal-spoilers", true)
+
+    /** Off as in KurobaEx, because the sounds come from other file hosts, which then see the person's address. */
+    val soundPosts = option("viewer-sound-posts", false)
     val loop = option("video-loop", true)
     val startMuted = option("video-start-muted", true)
     val resetToStart = option("video-reset-to-start", false)

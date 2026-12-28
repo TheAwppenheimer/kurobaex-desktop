@@ -306,6 +306,8 @@ suspend fun runSmokeTest(
         println("Smoke: viewer keys and mouse ok")
         delay(500)
 
+        checkSoundPosts(browser, board, root, pages, screenshots)
+
         val profile = Files.createTempDirectory("kurobaex-check").toFile()
         val count = withTimeout(60_000) {
             runBrowserCheck("$root/check", "passed", null, profile, browser.session)
@@ -759,4 +761,48 @@ private suspend fun checkSavedThreads(
     showSection(Section.BROWSE)
     browser.activate(before)
     println("Smoke: saved threads ok")
+}
+
+/** Sounds linked in file names: with a picture, with a video that is shorter than its sound, and a link that fails. */
+private suspend fun checkSoundPosts(browser: Browser, board: Board, root: String, pages: MutableMap<String, String>, screenshots: Boolean) {
+    fun link(sound: String) = "[sound=files.example.com%2F$sound]"
+    val items = listOf(link("sound.ogg") to "png", link("long.ogg") to "webm", link("gone.ogg") to "png", link("sound.ogg") to "gif").map { (name, type) ->
+        MediaItem(PostImage("a cat $name", type, "", "$root/sample.$type", false, 39_000, 640, 480), board, 100L, 0)
+    }
+    browser.soundAddress = { "$root/${it.substringAfterLast('/')}" }
+    pages["/gone.ogg"] = ""
+    browser.showMedia(items, 0, browser.activeTab)
+    val viewer = browser.viewer!!
+    delay(1_500)
+    check(viewer.soundPlayer == null) { "Sounds are loaded although they are turned off" }
+    browser.options.soundPosts.on = true
+    fun time(player: MpvPlayer?) = player?.property("time-pos")?.toDoubleOrNull() ?: -1.0
+    until("the picture's sound to play") { time(viewer.soundPlayer) > 0.5 && viewer.playback?.paused == false }
+    delay(300)
+    if (screenshots) screenshot("soundpost")
+    press(KeyEvent.VK_SPACE)
+    until("the sound to pause") { viewer.playback?.paused == true }
+
+    viewer.move(1)
+    until("the video's sound to play") { time(viewer.soundPlayer) > 5.0 }
+    val video = viewer.player!!
+    // The video lasts four seconds, so by now it runs for the second time.
+    check(time(video) < 3.0) { "The video did not start over: ${time(video)}" }
+    val sync = viewer.soundSync!!
+    check(sync.corrections <= 2) { "Video and sound were pulled together ${sync.corrections} times" }
+    press(KeyEvent.VK_SPACE)
+    until("both to pause") { video.property("pause") == "yes" && viewer.soundPlayer!!.property("pause") == "yes" }
+    val apart = kotlin.math.abs(time(viewer.soundPlayer) % 4.0 - time(video))
+    println("Smoke: video and sound ${(apart * 1000).toInt()} ms apart, ${sync.corrections} corrections")
+
+    viewer.move(1)
+    until("the missing sound to be told") { viewer.soundNote?.first?.startsWith("Failed") == true }
+    if (screenshots) screenshot("soundfailed")
+    pages.remove("/gone.ogg")
+    viewer.move(1)
+    until("the moving picture with sound") { time(viewer.player) >= 0 && time(viewer.soundPlayer) > 0.5 }
+    browser.viewer = null
+    browser.options.soundPosts.on = false
+    browser.soundAddress = { it }
+    println("Smoke: sound posts ok")
 }

@@ -75,8 +75,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
+import kurobaex.core.Playing
+import kurobaex.core.SoundSync
 import kurobaex.sites.Board
 import kurobaex.sites.PostImage
+import kurobaex.sites.soundLink
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.MipmapMode
@@ -119,6 +122,17 @@ class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, p
     var index by mutableStateOf(start)
     var player by mutableStateOf<MpvPlayer?>(null)
 
+    /** The sound linked in the name of the file on screen, once it is loaded. */
+    var soundPlayer by mutableStateOf<MpvPlayer?>(null)
+    var soundSync: SoundSync? = null
+
+    /** What is told about that sound while it is not playing, and what a click on it does. */
+    var soundNote by mutableStateOf<Pair<String, (() -> Unit)?>?>(null)
+    val soundPositions = HashMap<Int, Double>()
+
+    /** What the buttons steer: the video, or the sound that belongs to a picture. */
+    val main get() = player ?: soundPlayer
+
     /** A click on the picture hides and shows everything around it. */
     var controlsVisible by mutableStateOf(true)
 
@@ -149,26 +163,35 @@ class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, p
     }
 
     fun togglePause() {
-        player?.command("cycle", "pause")
+        val now = playback
+        // At the very end there is nothing left to go on with.
+        if (now != null && now.paused && now.length > 1 && now.position > now.length - 0.1f) restart()
+        else main?.command("cycle", "pause")
     }
 
     fun restart() {
-        player?.command("seek", "0", "absolute")
-        player?.set("pause", "no")
+        val both = soundSync
+        if (both != null) return both.restart()
+        main?.command("seek", "0", "absolute")
+        main?.set("pause", "no")
     }
 
     fun skip(seconds: Int) {
-        player?.command("seek", seconds.toString())
+        main?.command("seek", seconds.toString())
+    }
+
+    fun seek(position: Float) {
+        main?.command("seek", position.toString(), "absolute")
     }
 
     fun toggleMute() {
         sound.muted = !sound.muted
-        player?.set("mute", if (sound.muted) "yes" else "no")
+        listOfNotNull(player, soundPlayer).forEach { it.set("mute", if (sound.muted) "yes" else "no") }
     }
 
     fun changeVolume(value: Int) {
         sound.volume = value.coerceIn(0, 100)
-        player?.set("volume", sound.volume.toString())
+        listOfNotNull(player, soundPlayer).forEach { it.set("volume", sound.volume.toString()) }
     }
 
     /** Returns true when the key was used. */
@@ -283,15 +306,23 @@ fun MediaViewer(
                 )
             }
         }
-        if (state.controlsVisible && state.player != null) {
-            Controls(
-                theme, state, state.playback, seeking, Modifier.align(Alignment.BottomCenter),
-                onDrag = { seeking = it },
-                onDragEnd = {
-                    seeking?.let { state.player?.command("seek", it.toString(), "absolute") }
-                    seeking = null
-                },
-            )
+        Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+            state.soundNote?.let { (text, action) ->
+                Text(
+                    text, Modifier.background(SHADE).clickable(enabled = action != null) { action?.invoke() }.padding(10.dp),
+                    color = Color.White, fontSize = 14.sp,
+                )
+            }
+            if (state.controlsVisible && state.main != null) {
+                Controls(
+                    theme, state, state.playback, seeking, Modifier,
+                    onDrag = { seeking = it },
+                    onDragEnd = {
+                        seeking?.let(state::seek)
+                        seeking = null
+                    },
+                )
+            }
         }
         if (state.controlsVisible) {
             TopBar(theme, browser, state, onClose)
@@ -345,7 +376,7 @@ private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerS
                 OptionItem("Automatically swipe to the next media after downloading it", options.nextAfterDownload)
                 OptionItem("Pause players when the app is minimized", options.pauseInBackground)
                 OptionItem("Load two files ahead instead of one", options.preloadTwo)
-                MissingItem("Enable sound posts")
+                OptionItem("Enable sound posts (sounds come from other file hosts)", options.soundPosts)
                 MissingItem("Media viewer gesture settings")
                 MissingItem("Reorder media viewer buttons")
             }
@@ -479,6 +510,10 @@ private fun MediaContent(
     }
 
     if (active) SideEffect { state.shownImage = bitmap }
+    val sound = remember(browser.options.soundPosts.on) { if (browser.options.soundPosts.on) soundLink(image.fileName) else null }
+    if (sound != null && !hidden && error == null) {
+        LinkedSound(browser, state, index, sound, isVideo = type in videoTypes, loaded = bitmap != null || file != null, inBackground)
+    }
     val pull by rememberUpdatedState(onDrag)
     val pullEnd by rememberUpdatedState(onDragEnd)
     val swipe = Modifier.pointerInput(Unit) {
@@ -499,6 +534,115 @@ private fun MediaContent(
         video != null -> VideoPlayer(browser.options, state, index, video, inBackground, modifier.then(swipe)) { error = it }
         else -> Centred(modifier.then(swipe)) { CircularProgressIndicator() }
     }
+}
+
+/** mpv as seen by [SoundSync]. */
+private class MpvPlaying(private val player: MpvPlayer) : Playing {
+    private fun number(name: String) = player.property(name)?.toDoubleOrNull() ?: 0.0
+    override val length get() = number("duration")
+    override val position get() = number("time-pos")
+    override val running get() = player.property("pause") == "no" && !ended
+    override val ended get() = player.property("eof-reached") == "yes"
+    override fun play() = player.set("pause", "no")
+    override fun pause() = player.set("pause", "yes")
+    override fun seek(position: Double) = player.command("seek", position.toString(), "absolute+exact")
+    override fun loop(on: Boolean) {
+        val wanted = if (on) "inf" else "no"
+        if (player.property("loop-file") != wanted) player.set("loop-file", wanted)
+    }
+}
+
+/** The sound of a "sound post". It is loaded only for the file being looked at, because every load tells a stranger's host. */
+@Composable
+private fun LinkedSound(
+    browser: Browser, state: ViewerState, index: Int, url: String, isVideo: Boolean, loaded: Boolean, inBackground: Boolean,
+) {
+    val active = index == state.index
+    val options = browser.options
+    var attempt by remember { mutableStateOf(0) }
+    var file by remember { mutableStateOf<File?>(null) }
+    var note by remember { mutableStateOf<Pair<String, (() -> Unit)?>?>(null) }
+    fun failed(why: String?) {
+        file = null
+        note = "Failed to load sound ($why). Click to retry." to { attempt++ }
+    }
+
+    LaunchedEffect(active, attempt) {
+        if (!active || file != null) return@LaunchedEffect
+        note = "Loading sound..." to null
+        try {
+            file = browser.soundFile(url) { share -> note = "Loading sound... ${(share * 100).toInt()}%" to null }
+            note = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            failed(problem.message)
+        }
+    }
+    DisposableEffect(active, note) {
+        if (active) state.soundNote = note
+        onDispose { if (active) state.soundNote = null }
+    }
+
+    val sound = file ?: return
+    val player = remember(sound) {
+        val settings = mapOf(
+            "vid" to "no", "pause" to "yes", "keep-open" to "yes", "mute" to if (state.muted) "yes" else "no",
+            "volume" to state.volume.toString(),
+        )
+        MpvPlayer(sound, settings, onFrame = { it.close() }, onError = { problem -> SwingUtilities.invokeLater { failed(problem) } })
+    }
+    DisposableEffect(player) { onDispose { player.close() } }
+    DisposableEffect(player, active) {
+        if (active) {
+            if (!isVideo) state.playback = null
+            state.soundPlayer = player
+            player.set("mute", if (state.muted) "yes" else "no")
+            player.set("volume", state.volume.toString())
+        }
+        onDispose {
+            if (active) {
+                player.set("pause", "yes")
+                player.property("time-pos")?.toDoubleOrNull()?.let { state.soundPositions[index] = it }
+                if (state.soundPlayer === player) state.soundPlayer = null
+                if (!isVideo) state.playback = null
+            }
+        }
+    }
+    val video = if (isVideo) state.player else null
+    LaunchedEffect(player, active, loaded, video) {
+        if (!active || !loaded || (isVideo && video == null)) return@LaunchedEffect
+        val start = if (options.resetToStart.on) 0.0 else state.soundPositions[index] ?: 0.0
+        val own = MpvPlaying(player)
+        var tries = 0
+        while (withContext(Dispatchers.IO) { own.length } <= 0) {
+            if (++tries == 100) return@LaunchedEffect failed("it could not be played")
+            delay(100)
+        }
+        if (video != null) {
+            val sync = SoundSync(MpvPlaying(video), own, start)
+            state.soundSync = sync
+            try {
+                while (true) {
+                    withContext(Dispatchers.IO) { sync.tick(System.nanoTime() / 1e9, options.loop.on) }
+                    delay(100)
+                }
+            } finally {
+                player.set("pause", "yes")
+                if (state.soundSync === sync) state.soundSync = null
+            }
+        }
+        if (start > 0) own.seek(start)
+        own.play()
+        while (true) {
+            state.playback = withContext(Dispatchers.IO) {
+                own.loop(options.loop.on)
+                Playback(own.position.toFloat(), own.length.toFloat(), !own.running, hasSound = true)
+            }
+            delay(200)
+        }
+    }
+    if (!isVideo) LaunchedEffect(inBackground) { if (inBackground && options.pauseInBackground.on) player.set("pause", "yes") }
 }
 
 @Composable
@@ -655,7 +799,7 @@ private fun Controls(
             Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            val hasSound = now?.hasSound != false
+            val hasSound = now?.hasSound != false || state.soundPlayer != null
             IconAction(
                 if (state.muted || !hasSound) "muted" else "sound",
                 if (hasSound) "Sound on or off" else "This file has no sound", Color.White,
