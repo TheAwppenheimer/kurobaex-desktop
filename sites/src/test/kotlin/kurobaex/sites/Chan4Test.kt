@@ -126,7 +126,7 @@ class Chan4Test {
             <tr><td>123</td><td class="teaser-col"><b>Title</b>: some &amp; text</td><td>[<a href="#">View</a>]</td></tr>
             <tr><td>45</td><td>Other</td><td></td></tr></tbody></table>"""
         assertEquals(listOf(ArchivedThread(123, "Title: some & text"), ArchivedThread(45, "Other")), Chan4.readArchive(html.reader()))
-        assertEquals(emptyList(), Chan4.readArchive("<p>Nothing".reader()))
+        assertEquals(emptyList<ArchivedThread>(), Chan4.readArchive("<p>Nothing".reader()))
     }
 
     @Test
@@ -137,6 +137,6 @@ class Chan4Test {
         assertEquals(mapOf(2L to false), hiddenPosts(1, replies, mapOf(2L to PostHide(onlyHide = false, withReplies = false))))
         // A restored post also ends the chain behind it.
         assertEquals(mapOf(2L to true), hiddenPosts(1, replies, mapOf(2L to chain, 3L to chain.copy(restored = true))))
-        assertEquals(emptyMap(), hiddenPosts(1, replies, mapOf(1L to chain)))
+        assertEquals(emptyMap<Long, Boolean>(), hiddenPosts(1, replies, mapOf(1L to chain)))
     }
 }
