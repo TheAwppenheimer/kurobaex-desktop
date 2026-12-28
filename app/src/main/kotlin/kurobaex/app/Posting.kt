@@ -36,6 +36,7 @@ import kurobaex.sites.PickTask
 import kurobaex.sites.PostRequest
 import kurobaex.sites.PostResult
 import kurobaex.sites.hiddenFields
+import kurobaex.sites.plainText
 import kurobaex.sites.posting
 import kurobaex.sites.readChan4Captcha
 import kurobaex.sites.readEmojiCaptcha
@@ -473,7 +474,7 @@ class Posting(
     /** Returns what went wrong, or null. The token and the PIN are not kept, only what the site gives back for them. */
     suspend fun signInChan4(token: String, pin: String): String? = signIn("${Chan4Posting.address}/auth", listOf("act" to "do_login", "id" to token, "pin" to pin)) { body ->
         if ("Your device is now authorized" in body && session.cookie("4chan.org", "pass_id") != null) null
-        else org.jsoup.Jsoup.parse(body).text().take(200).ifEmpty { "4chan did not accept this pass." }
+        else plainText(body).take(200).ifEmpty { "4chan did not accept this pass." }
     }
 
     suspend fun signInDvach(passcode: String): String? = signIn("${Dvach.address}/user/passlogin?json=1", listOf("passcode" to passcode)) { body ->

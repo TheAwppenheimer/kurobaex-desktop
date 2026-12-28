@@ -1064,7 +1064,7 @@ class Browser(
 
     // ---- posting
 
-    val posting = Posting(scope, options, File(dataFolder, "attachments"), session, secrets, ::client) { form, thread, post ->
+    val posting = Posting(scope, options, File(dataFolder, "attachments"), session, secrets, { client() }) { form, thread, post ->
         bookmarks.toggleMine(form.board.key, thread, post)
         if (form.thread == null) openThread(form.board, thread)
         val tab = tabs.firstOrNull { it.board.key == form.board.key && it.number == thread }

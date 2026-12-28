@@ -302,3 +302,6 @@ val ChanSite.posting: Posting? get() = when (this) {
     is Vichan -> VichanPosting(this)
     else -> null
 }
+
+/** A web page without its markup. */
+fun plainText(page: String): String = Jsoup.parse(page).text()
