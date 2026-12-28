@@ -33,7 +33,6 @@ import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,8 +50,6 @@ import kurobaex.core.KurobaTheme
 import kurobaex.sites.Board
 import kurobaex.sites.Post
 
-enum class Saving(val title: String) { WAITING("Waiting"), RUNNING("Saving..."), DONE("Saved"), FAILED("Failed") }
-
 /** An open album. Files are known by their address, so new posts do not move the selection. */
 class AlbumState {
     val gridState = LazyGridState()
@@ -60,8 +57,9 @@ class AlbumState {
 
     /** The files chosen for download, or null when nothing is being chosen. */
     var selected by mutableStateOf<Set<String>?>(null)
-    val saving = mutableStateMapOf<String, Saving>()
-    var message by mutableStateOf<String?>(null)
+
+    /** True once something was downloaded from here, until the line about it is clicked away. */
+    var showProgress by mutableStateOf(false)
 }
 
 /** All files of these posts, without those of hidden posts. */
@@ -81,7 +79,8 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
     var columnsMenu by remember { mutableStateOf(false) }
 
     fun download(chosen: List<MediaItem>) {
-        browser.downloadAll(state, chosen)
+        browser.save(chosen)
+        state.showProgress = true
         state.selected = null
     }
 
@@ -90,14 +89,18 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
             TextButton(onClick = {
                 state.selected = if (selected.size < files.size) files.map { it.image.imageUrl }.toSet() else emptySet()
             }) { Text(if (selected.size < files.size) "Select all" else "Select none") }
-            IconAction("download", "Download the selected files", tint, enabled = selected.isNotEmpty()) {
-                download(files.filter { it.image.imageUrl in selected })
+            val chosen = files.filter { it.image.imageUrl in selected }
+            IconAction("settings", "Download the selected files (show options)", tint, enabled = chosen.isNotEmpty()) {
+                browser.saveDialog = chosen
+                state.showProgress = true
+                state.selected = null
             }
+            IconAction("download", "Download the selected files", tint, enabled = chosen.isNotEmpty()) { download(chosen) }
         }
     } else {
         PaneBar(theme, title, if (files.size == 1) "1 file" else "${files.size} files", onBack = onClose) {
             IconAction("download", "Choose files to download", tint) {
-                state.selected = files.map { it.image.imageUrl }.filter { state.saving[it] == null }.toSet()
+                state.selected = files.map { it.image.imageUrl }.filter { browser.downloads.byUrl[it] == null }.toSet()
             }
             Box {
                 IconAction("more", "More", tint) { menu = true }
@@ -123,8 +126,8 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
             }
         }
     }
-    state.message?.let {
-        Text(it, Modifier.fillMaxWidth().clickable { state.message = null }.padding(8.dp), color = Color(theme.textSecondary), fontSize = 13.sp)
+    browser.downloads.summary?.takeIf { state.showProgress }?.let {
+        Text(it, Modifier.fillMaxWidth().clickable { state.showProgress = false }.padding(8.dp), color = Color(theme.textSecondary), fontSize = 13.sp)
     }
     if (files.isEmpty()) Text("No images here.", Modifier.padding(16.dp), color = Color(theme.textHint))
 
@@ -151,7 +154,8 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
                     if (tab != null) tab.goTo = number else browser.openThread(board, number)
                 },
                 ContextMenuItem("Select", ::toggle),
-                ContextMenuItem("Download") { download(listOf(item)) },
+                ContextMenuItem("Download file") { download(listOf(item)) },
+                ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
             )
         }) {
             AlbumTile(theme, browser, item, posts[item.place!!].subject, state, selected) {
@@ -204,8 +208,8 @@ private fun AlbumTile(
         bitmap?.let {
             Image(it, "Thumbnail", Modifier.fillMaxSize().alpha(if (selected != null && !isSelected) 0.4f else 1f), contentScale = ContentScale.Crop)
         }
-        state.saving[image.imageUrl]?.let {
-            Text(it.title, Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 12.sp)
+        browser.downloads.byUrl[image.imageUrl]?.let {
+            Text(it.state.title, Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 12.sp)
         }
         if (browser.options.albumDetails.on) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x66000000)).padding(4.dp)) {

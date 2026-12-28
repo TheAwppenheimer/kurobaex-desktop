@@ -18,14 +18,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kurobaex.core.Duplicates
+import kurobaex.core.SaveOptions
 import kurobaex.core.ProxyConfig
-import kurobaex.core.freeFile
 import kurobaex.core.refreshWait
 import kurobaex.core.safeFileName
 import kurobaex.sites.Board
@@ -84,6 +86,9 @@ private class SavedBoardList(val time: Long, val boards: List<Board>)
 @Suppress("USELESS_ELVIS")
 private fun Board.repaired() = Board(code, title, workSafe, customSpoilers, site ?: FOURCHAN)
 
+/** What the last run left in the download tables. */
+class DownloadStore(val dao: DownloadDao, val files: List<DownloadEntity>, val threads: List<SavedThreadEntity>)
+
 class Browser(
     private val scope: CoroutineScope,
     private val dataFolder: File,
@@ -92,6 +97,7 @@ class Browser(
     val places: Places,
     val bookmarks: Bookmarks,
     val hides: Hides,
+    store: DownloadStore,
     private val save: (String, String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
@@ -197,7 +203,8 @@ class Browser(
         }
     }
 
-    private fun <T> load(previous: List<T>, publish: (Loadable<T>) -> Unit, block: suspend () -> List<T>): Job {
+    /** [known] is what stays on screen when loading fails. */
+    private fun <T> load(previous: List<T>, publish: (Loadable<T>) -> Unit, known: () -> List<T> = { previous }, block: suspend () -> List<T>): Job {
         publish(Loadable(previous, loading = true))
         return scope.launch {
             try {
@@ -205,7 +212,7 @@ class Browser(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                publish(failed(previous, error))
+                publish(failed(known(), error))
             }
         }
     }
@@ -479,7 +486,7 @@ class Browser(
         }
     }
 
-    private fun boardByCode(key: String): Board {
+    fun boardByCode(key: String): Board {
         val site = siteOf(key)
         if (boardLists[site] == null) keptBoards(Sites.byName(site))
         return boardLists[site]?.items?.firstOrNull { it.key == key }
@@ -531,10 +538,21 @@ class Browser(
 
     private fun checkThread(tab: ThreadTab) {
         tab.job?.cancel()
-        val previous = tab.posts.items
+        var previous = tab.posts.items
         val known = bookmarks.find(tab.board.key, tab.number)?.lastPost ?: 0L
-        tab.job = load(previous, tab::show) {
+        tab.job = load(previous, tab::show, { previous }) {
             try {
+                if (previous.isEmpty()) {
+                    previous = savedThreads.posts(tab.board.key, tab.number)
+                    val kept = savedThreads.find(tab.board.key, tab.number)
+                    if (previous.isNotEmpty() && kept?.state == ThreadStatus.COMPLETED) {
+                        // Nothing new can come. The reload button still asks the site.
+                        tab.title = threadTitle(previous[0])
+                        tab.gone = !previous[0].archived && !previous[0].closed
+                        return@load previous
+                    }
+                    if (previous.isNotEmpty()) tab.show(Loadable(previous, loading = true))
+                }
                 val fresh = changed(
                     tab.board.chan.threadUrl(tab.board.code, tab.number), tab.lastChanged.takeIf { previous.isNotEmpty() },
                     onTime = { tab.lastChanged = it }, isPage = tab.board.chan.threadIsPage,
@@ -899,47 +917,110 @@ class Browser(
     }
 
     suspend fun mediaFile(url: String): File {
+        withContext(Dispatchers.IO) { savedThreads.file(url) }?.let { return it }
         val http = client()
         return withContext(Dispatchers.IO) { media.get(http, url) }
     }
 
     fun forgetMedia(url: String) = media.remove(url)
 
-    /** Saves a file to Downloads/KurobaEx under its original name and returns where it went. */
-    suspend fun download(image: PostImage): File {
-        val source = mediaFile(image.imageUrl)
-        return withContext(Dispatchers.IO) {
-            downloadFolder.mkdirs()
-            freeFile(downloadFolder, safeFileName(image.fileName, image.extension)).also { source.copyTo(it) }
+    // ---- downloads
+
+    private var storedSaveOptions by mutableStateOf(
+        runCatching { Gson().fromJson(options.saved["save-options"], SaveOptions::class.java) }.getOrNull().let { saved ->
+            // An unknown word in the saved text would leave a hole here.
+            val root = saved?.root.orEmpty().ifBlank { File(System.getProperty("user.home"), "Downloads/KurobaEx").path }
+            @Suppress("USELESS_ELVIS")
+            (saved ?: SaveOptions()).let { it.copy(root = root, duplicates = it.duplicates ?: Duplicates.ASK) }
+        },
+    )
+    var saveOptions: SaveOptions
+        get() = storedSaveOptions
+        set(value) {
+            storedSaveOptions = value
+            save("save-options", Gson().toJson(value))
+        }
+
+    /** Files waiting for the person to choose how to save them. Empty: only the settings are shown. */
+    var saveDialog by mutableStateOf<List<MediaItem>?>(null)
+
+    /** The thread that is about to be kept, until the question about it is answered. */
+    var threadToSave by mutableStateOf<ThreadTab?>(null)
+    var showSavedThreads by mutableStateOf(false)
+    var exportFolder: File? = null
+
+    /** Esc: closes the newest download dialog. Null when none is open. */
+    fun closeDownloadDialog(): Boolean = when {
+        saveDialog != null -> true.also { saveDialog = null }
+        downloads.resolving -> true.also { downloads.resolving = false }
+        threadToSave != null -> true.also { threadToSave = null }
+        else -> false
+    }
+    val downloadDialogOpen get() = saveDialog != null || downloads.resolving || threadToSave != null
+
+    val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
+        val http = client()
+        runInterruptible(Dispatchers.IO) {
+            val here = savedThreads.file(url) ?: media.find(url)
+            if (here == null) fetchFile(http, url, target, onBytes) else writeWhole(target) { here.copyTo(it, overwrite = true) }
         }
     }
 
-    /** One after another. Goes on when the album is closed. */
-    fun downloadAll(album: AlbumState, items: List<MediaItem>) {
-        val waiting = items.filter { item -> album.saving[item.image.imageUrl].let { it == null || it == Saving.FAILED } }
-        if (waiting.isEmpty()) return
-        waiting.forEach { album.saving[it.image.imageUrl] = Saving.WAITING }
-        album.message = "Saving ${waiting.size} files..."
-        scope.launch {
-            var failed = 0
-            for (item in waiting) {
-                album.saving[item.image.imageUrl] = Saving.RUNNING
-                album.saving[item.image.imageUrl] = try {
-                    download(item.image)
-                    Saving.DONE
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    failed++
-                    Saving.FAILED
+    val savedThreadsFolder = File(dataFolder, "saved-threads")
+    val savedThreads: SavedThreads = SavedThreads(
+        savedThreadsFolder, store.dao, scope, options, store.threads,
+        object : ThreadSource {
+            override fun board(key: String) = boardByCode(key)
+            override suspend fun thread(board: Board, number: Long, since: String?, onTime: (String?) -> Unit) = changed(
+                board.chan.threadUrl(board.code, number), since, onTime, board.chan.threadIsPage,
+            ) { board.chan.readThread(it, board) }
+
+            override suspend fun file(url: String, target: File) {
+                val http = client()
+                runInterruptible(Dispatchers.IO) {
+                    val here = media.find(url)
+                    if (here == null) fetchFile(http, url, target) else writeWhole(target) { here.copyTo(it, overwrite = true) }
                 }
             }
-            album.message = "Saved ${waiting.size - failed} files to ${downloadFolder.path}" +
-                if (failed > 0) ". $failed failed; download them again to retry." else ""
-        }
+
+            override suspend fun thumbnail(url: String, target: File) {
+                val http = client()
+                runInterruptible(Dispatchers.IO) {
+                    val addresses = thumbnailAddresses(url)
+                    addresses.forEachIndexed { index, address ->
+                        try {
+                            fetchFile(http, address, target)
+                            return@runInterruptible
+                        } catch (gone: FileGone) {
+                            if (index == addresses.lastIndex) throw gone
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+    /** The folder and the name a file would get, or null when the extra folders cannot be used. */
+    fun placeFor(item: MediaItem, how: SaveOptions = saveOptions, name: String = ""): Pair<File, String>? {
+        val key = item.board?.key
+        val thread = item.thread ?: viewer?.tab?.number ?: item.post ?: 0L
+        val subject = if (item.board == null) null else
+            tabs.firstOrNull { it.board.key == key && it.number == thread }?.posts?.items?.firstOrNull()?.subject
+                ?: boardTabs.firstOrNull { it.board.key == key }?.catalog?.items?.firstOrNull { it.number == thread }?.subject
+        val folder = how.folder(item.board?.site.orEmpty(), item.board?.code.orEmpty(), thread, subject.orEmpty()) ?: return null
+        val image = item.image
+        return folder to if (name.isBlank()) how.fileName(image.fileName, image.imageUrl, image.extension) else safeFileName(name, image.extension)
     }
 
-    var downloadFolder = File(System.getProperty("user.home"), "Downloads/KurobaEx")
+    /** Puts the files in the queue. [name] replaces the name of a single file. */
+    fun save(items: List<MediaItem>, name: String = ""): List<Download> {
+        val files = items.mapNotNull { item -> placeFor(item, name = name)?.let { (folder, file) -> Triple(item.image, folder, file) } }
+        return downloads.add(files, saveOptions.duplicates)
+    }
+
+    fun openFolder(folder: File) {
+        scope.launch(Dispatchers.IO) { runCatching { if (folder.isDirectory) Desktop.getDesktop().open(folder) } }
+    }
 
     /** Opens the browser window. The person passes the check there, then the page is loaded again. */
     fun passCheck(url: String, retry: () -> Unit) {
@@ -966,7 +1047,8 @@ class Browser(
         return thumbnailSlots.withPermit {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    thumbnailAddresses(url).firstNotNullOfOrNull { address ->
+                    val kept = savedThreads.file(url)?.let { runCatching { org.jetbrains.skia.Image.makeFromEncoded(it.readBytes()).toComposeImageBitmap() }.getOrNull() }
+                    kept ?: thumbnailAddresses(url).firstNotNullOfOrNull { address ->
                         http.newCall(Request.Builder().url(address).build()).execute().use { response ->
                             if (!response.isSuccessful) return@use null
                             org.jetbrains.skia.Image.makeFromEncoded(response.body.bytes()).toComposeImageBitmap()

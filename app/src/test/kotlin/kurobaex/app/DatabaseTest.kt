@@ -33,6 +33,14 @@ class DatabaseTest {
             val hide = HideEntity("g", 5, 6, onlyHide = true, withReplies = false, restored = false)
             database.hides().put(hide)
             assertEquals(listOf(hide), database.hides().all())
+            val download = DownloadEntity(1, "u", "t", "n", "png", 5, "f", "n.png", "ASK", "WAITING", null)
+            database.downloads().put(listOf(download))
+            assertEquals(listOf(download), database.downloads().files())
+            val thread = SavedThreadEntity("g", 5, "Title", null, media = true, status = "RUNNING", created = 1)
+            database.downloads().put(thread)
+            assertEquals(listOf(thread), database.downloads().threads())
+            database.downloads().remove("g", 5)
+            assertEquals(emptyList<SavedThreadEntity>(), database.downloads().threads())
         }
         database.close()
     }

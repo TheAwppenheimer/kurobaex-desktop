@@ -135,15 +135,19 @@ fun BoardBar(
                 browser.choosingBoard = true
             }
         }
-        listOf(Section.BOOKMARKS, Section.SETTINGS).forEach { other ->
+        listOf(Section.BOOKMARKS, Section.DOWNLOADS, Section.SETTINGS).forEach { other ->
             Box {
                 IconAction(other.icon, other.title, if (section == other) Color(theme.accent) else tint) {
                     browser.viewer = null
                     onSection(if (section == other) Section.BROWSE else other)
                 }
-                val unread = if (other == Section.BOOKMARKS) browser.bookmarks.unread else 0
+                val unread = when (other) {
+                    Section.BOOKMARKS -> browser.bookmarks.unread
+                    Section.DOWNLOADS -> browser.downloads.all.count { it.state != Saving.DONE && it.state != Saving.SKIPPED }
+                    else -> 0
+                }
                 if (unread > 0) {
-                    val color = if (browser.bookmarks.unreadReplies > 0) theme.counterReplies else theme.counterNormal
+                    val color = if (other == Section.BOOKMARKS && browser.bookmarks.unreadReplies > 0) theme.counterReplies else theme.counterNormal
                     Text(
                         if (unread > 99) "99+" else "$unread",
                         Modifier.align(Alignment.TopEnd).background(Color(color), CircleShape).padding(horizontal = 4.dp),
@@ -532,7 +536,9 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
                 }) { Text(title, fontSize = 14.sp) }
 
                 MissingItem("Reply")
-                MissingItem("Start thread download")
+                val kept = browser.savedThreads.find(tab.board.key, tab.number)
+                if (kept?.state == ThreadStatus.RUNNING) Entry("Stop thread download") { browser.savedThreads.stop(kept) }
+                else Entry("Start thread download") { browser.threadToSave = tab }
                 Entry("View manually hidden/removed posts") { showHidden = true }
                 if (Sites.archivesOf(tab.board).isEmpty()) MissingItem("Open in archive", "no archive has this board")
                 else Entry("Open in archive") { browser.askArchive(ArchiveWish(tab.board, tab.number)) }

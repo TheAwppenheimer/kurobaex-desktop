@@ -98,6 +98,9 @@ fun main(args: Array<String>) {
     val savedGroups = if (smokeTest) emptyList() else runBlocking { database.bookmarks().groups() }
     val savedPosts = if (smokeTest) emptyList() else runBlocking { database.bookmarks().posts() }
     val savedHides = if (smokeTest) emptyList() else runBlocking { database.hides().all() }
+    val downloads = database.downloads()
+    val store = if (smokeTest) DownloadStore(downloads, emptyList(), emptyList())
+    else runBlocking { DownloadStore(downloads, downloads.files(), downloads.threads()) }
     val savedTheme = saved["theme"]
     val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
@@ -124,7 +127,7 @@ fun main(args: Array<String>) {
             val history = History(database.history(), scope, options, savedHistory)
             val places = Places(database.places(), scope, savedPlaces)
             val bookmarks = Bookmarks(database.bookmarks(), scope, options, savedBookmarks, savedGroups, savedPosts)
-            Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), ::save) { proxy }.also {
+            Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), store, ::save) { proxy }.also {
                 it.showBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
@@ -143,6 +146,7 @@ fun main(args: Array<String>) {
             if (browser.options.stayInTray.on) hidden = true else exitApplication()
         }
 
+        LaunchedEffect(Unit) { browser.savedThreads.keepUpdated() }
         LaunchedEffect(Unit) { browser.watchBookmarks { hidden || windowState.isMinimized } }
         LaunchedEffect(Unit) {
             while (true) {
@@ -192,6 +196,8 @@ fun main(args: Array<String>) {
                 val escape = event.key == Key.Escape
                 when {
                     event.type != KeyEventType.KeyDown -> false
+                    // Typing in a download dialog must not steer the viewer underneath.
+                    browser.downloadDialogOpen -> escape && browser.closeDownloadDialog()
                     escape && !popups.isNullOrEmpty() -> {
                         popups.removeAt(popups.lastIndex)
                         true

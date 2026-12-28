@@ -145,6 +145,62 @@ interface HideDao {
     suspend fun clear()
 }
 
+/** A file that still has to be saved, or that failed or waits for an answer. Kept so a restart does not lose it. */
+@Entity(tableName = "download")
+data class DownloadEntity(
+    @PrimaryKey val id: Long,
+    val url: String,
+    val thumbnail: String,
+    val name: String,
+    val extension: String,
+    val size: Long,
+    val folder: String,
+    val fileName: String,
+    val duplicates: String,
+    val state: String,
+    val message: String?,
+)
+
+/** A thread that is kept on this computer. Its posts and files are in a folder of their own. */
+@Entity(tableName = "saved_thread", primaryKeys = ["board", "thread"])
+data class SavedThreadEntity(
+    val board: String,
+    val thread: Long,
+    val title: String,
+    val thumbnail: String?,
+    val media: Boolean,
+    val status: String,
+    val created: Long,
+    /** The last time it was looked at, 0 when never. */
+    val updated: Long = 0,
+    val error: String? = null,
+    val posts: Int = 0,
+    val files: Int = 0,
+    val bytes: Long = 0,
+    val lastChanged: String? = null,
+)
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM download ORDER BY id")
+    suspend fun files(): List<DownloadEntity>
+
+    @Upsert
+    suspend fun put(files: List<DownloadEntity>)
+
+    @Query("DELETE FROM download WHERE id = :id")
+    suspend fun remove(id: Long)
+
+    @Query("SELECT * FROM saved_thread")
+    suspend fun threads(): List<SavedThreadEntity>
+
+    @Upsert
+    suspend fun put(thread: SavedThreadEntity)
+
+    @Query("DELETE FROM saved_thread WHERE board = :board AND thread = :thread")
+    suspend fun remove(board: String, thread: Long)
+}
+
 @Dao
 interface SettingDao {
     @Query("SELECT value FROM setting WHERE `key` = :key")
@@ -191,8 +247,9 @@ interface PlaceDao {
     entities = [
         SettingEntity::class, HistoryEntity::class, PlaceEntity::class,
         BookmarkEntity::class, BookmarkGroupEntity::class, SavedPostEntity::class, HideEntity::class,
+        DownloadEntity::class, SavedThreadEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -201,13 +258,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun places(): PlaceDao
     abstract fun bookmarks(): BookmarkDao
     abstract fun hides(): HideDao
+    abstract fun downloads(): DownloadDao
 
     companion object {
         fun open(file: File): AppDatabase =
             Room.databaseBuilder<AppDatabase>(name = file.absolutePath)
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
-                .addMigrations(AddHistory, AddPlaces, AddBookmarks, AddHides)
+                .addMigrations(AddHistory, AddPlaces, AddBookmarks, AddHides, AddDownloads)
                 .build()
     }
 }
@@ -262,6 +320,22 @@ private object AddHides : Migration(4, 5) {
             "CREATE TABLE IF NOT EXISTS `post_hide` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
                 "`post` INTEGER NOT NULL, `onlyHide` INTEGER NOT NULL, `withReplies` INTEGER NOT NULL, " +
                 "`restored` INTEGER NOT NULL, PRIMARY KEY(`board`, `thread`, `post`))",
+        )
+    }
+}
+
+private object AddDownloads : Migration(5, 6) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `download` (`id` INTEGER NOT NULL, `url` TEXT NOT NULL, `thumbnail` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, `extension` TEXT NOT NULL, `size` INTEGER NOT NULL, `folder` TEXT NOT NULL, " +
+                "`fileName` TEXT NOT NULL, `duplicates` TEXT NOT NULL, `state` TEXT NOT NULL, `message` TEXT, PRIMARY KEY(`id`))",
+        )
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `saved_thread` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
+                "`title` TEXT NOT NULL, `thumbnail` TEXT, `media` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                "`created` INTEGER NOT NULL, `updated` INTEGER NOT NULL, `error` TEXT, `posts` INTEGER NOT NULL, " +
+                "`files` INTEGER NOT NULL, `bytes` INTEGER NOT NULL, `lastChanged` TEXT, PRIMARY KEY(`board`, `thread`))",
         )
     }
 }

@@ -484,13 +484,24 @@ private fun PostThumbnail(
         value = null
         value = browser.thumbnail(image.thumbnailUrl)
     }
-    Box(
-        modifier.clickable {
-            val files = mediaItems(browser, board, tab, all)
-            // Compared by identity, because two posts can hold the same file.
-            browser.showMedia(files, files.indexOfFirst { it.image === image }.coerceAtLeast(0), tab)
-        },
-    ) {
-        bitmap?.let { Image(it, contentDescription = "Thumbnail", modifier = Modifier.fillMaxSize()) }
+    val picture = @Composable {
+        Box(
+            modifier.clickable {
+                val files = mediaItems(browser, board, tab, all)
+                // Compared by identity, because two posts can hold the same file.
+                browser.showMedia(files, files.indexOfFirst { it.image === image }.coerceAtLeast(0), tab)
+            },
+        ) {
+            bitmap?.let { Image(it, contentDescription = "Thumbnail", modifier = Modifier.fillMaxSize()) }
+        }
     }
+    if (tab == null) return picture()
+    // Right-clicking a picture offers to save it, above what the post itself offers.
+    ContextMenuArea(items = {
+        val item = MediaItem(image, board, all.firstOrNull { post -> post.images.any { it === image } }?.number, null, tab.number)
+        listOf(
+            ContextMenuItem("Download file") { browser.save(listOf(item)) },
+            ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
+        )
+    }, content = picture)
 }

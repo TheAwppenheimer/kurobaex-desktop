@@ -10,6 +10,7 @@ import java.io.Reader
 object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org", "4channel.org")) {
     /** Changed only by the build check, which must not depend on the real site. */
     var api = "https://a.4cdn.org"
+    var files = "https://i.4cdn.org"
 
     init {
         active = true
@@ -192,9 +193,9 @@ object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org"
             val thumbnail = when {
                 spoiler && board.customSpoilers > 0 -> "https://s.4cdn.org/image/spoiler-${board.code}1.png"
                 spoiler -> "https://s.4cdn.org/image/spoiler.png"
-                else -> "https://i.4cdn.org/${board.code}/${file}s.jpg"
+                else -> "$files/${board.code}/${file}s.jpg"
             }
-            PostImage(fileName ?: file, ext, thumbnail, "https://i.4cdn.org/${board.code}/$file.$ext", spoiler, size, width, height)
+            PostImage(fileName ?: file, ext, thumbnail, "$files/${board.code}/$file.$ext", spoiler, size, width, height)
         } else {
             null
         }

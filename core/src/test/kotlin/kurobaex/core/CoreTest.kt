@@ -1,5 +1,6 @@
 package kurobaex.core
 
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -71,5 +72,24 @@ class CoreTest {
         assertEquals(false, fits(listOf(board, subject), "v", "Linux"))
         assertEquals(true, fits(listOf(board.copy(orNext = true), subject), "v", "Linux"))
         assertEquals(false, fits(emptyList(), "g", "Linux"))
+    }
+
+    @Test
+    fun downloadFoldersAndNames() {
+        val plain = SaveOptions(root = "root")
+        assertEquals(File("root"), plain.folder("4chan", "g", 5, "Cats"))
+        val all = plain.copy(site = true, board = true, thread = true, subject = true, folders = "a\\b")
+        assertEquals(File("root/4chan/g/5-Cats_ dogs/a/b"), all.folder("4chan", "g", 5, "Cats: dogs"))
+        assertEquals(File("root/4chan/g/5/a/b"), all.folder("4chan", "g", 5, " "))
+        assertEquals(File("root/Cats"), plain.copy(subject = true).folder("4chan", "g", 5, "Cats"))
+        assertEquals(null, plain.copy(folders = "..\\secret").folder("4chan", "g", 5, ""))
+        assertEquals(null, plain.copy(folders = "what?").folder("4chan", "g", 5, ""))
+        // A subject written by a stranger must not lead out of the folder.
+        assertEquals(File("root/_"), plain.copy(subject = true).folder("4chan", "g", 5, ".."))
+        assertEquals("a cat.png", plain.fileName("a cat", "https://x/g/123.png?a=1", "png"))
+        assertEquals("123.png", plain.copy(originalNames = false).fileName("a cat", "https://x/g/123.png?a=1", "png"))
+        assertEquals("123.png", plain.fileName("", "https://x/g/123.png", "png"))
+        val there = setOf(File("root/a.png"), File("root/a_(1).png"))
+        assertEquals(File("root/a_(2).png"), freeFile(File("root"), "a.png") { it in there })
     }
 }

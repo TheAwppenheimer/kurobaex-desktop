@@ -2,6 +2,8 @@ package kurobaex.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -128,7 +130,9 @@ class ViewerState(val items: List<MediaItem>, start: Int, val tab: ThreadTab?, p
 
     /** What the video on screen is doing. */
     var playback by mutableStateOf<Playback?>(null)
-    val downloaded = mutableSetOf<Int>()
+
+    /** The file whose download button was pressed last. */
+    var askedFor = -1
 
     /** Where each video was left, unless videos always start from the beginning. */
     val positions = HashMap<Int, String>()
@@ -329,6 +333,10 @@ private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerS
                         onClose()
                     }) { Text("Open album", fontSize = 14.sp) }
                 }
+                DropdownMenuItem(onClick = {
+                    menu = false
+                    browser.saveDialog = listOf(state.items[state.index])
+                }) { Text("Download file (show options)", fontSize = 14.sp) }
                 OptionItem("Allow image transparency", options.transparency)
                 OptionItem("Auto reveal image spoilers", options.revealSpoilers)
                 OptionItem("Enable automatic video looping", options.loop)
@@ -349,11 +357,24 @@ private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerS
 @Composable
 private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier, onClose: () -> Unit) {
     val item = state.items[state.index]
-    val scope = rememberCoroutineScope()
     val round = Modifier.background(SHADE, CircleShape)
-    var busy by remember(state.index) { mutableStateOf(false) }
-    var done by remember(state.index) { mutableStateOf(state.index in state.downloaded) }
+    val file = browser.downloads.byUrl[item.image.imageUrl]
+    // What was already so when this file came on screen is not told again.
+    var told by remember(state.index) { mutableStateOf(file?.state) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.index, file?.state) {
+        if (file == null || file.state == told) return@LaunchedEffect
+        told = file.state
+        message = when (file.state) {
+            Saving.DONE -> "Saved to ${file.savedTo?.path}"
+            Saving.SKIPPED -> "Already there, so it was not downloaded again."
+            Saving.FAILED -> "Could not save: ${file.message}"
+            Saving.DUPLICATE -> "A file with this name is already there."
+            else -> null
+        }
+        if (file.state == Saving.DONE && state.askedFor == state.index && browser.options.nextAfterDownload.on) state.move(1)
+    }
 
     Row(modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -384,25 +405,21 @@ private fun ActionStrip(browser: Browser, state: ViewerState, modifier: Modifier
                 state.positions.remove(state.index)
                 state.reloads[state.index] = (state.reloads[state.index] ?: 0) + 1
             }
-            IconAction(if (done) "done" else "download", "Download", Color.White, round, 26.dp, enabled = !busy && !done) {
-                busy = true
-                val index = state.index
-                scope.launch {
-                    try {
-                        val saved = browser.download(item.image)
-                        state.downloaded.add(index)
-                        message = "Saved to ${saved.path}"
-                        if (state.index == index) {
-                            done = true
-                            if (browser.options.nextAfterDownload.on) state.move(1)
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        message = "Could not save: ${error.message}"
-                    }
-                    busy = false
-                }
+            fun download() {
+                state.askedFor = state.index
+                browser.save(listOf(item))
+            }
+            ContextMenuArea(items = {
+                listOf(
+                    ContextMenuItem("Download file", ::download),
+                    ContextMenuItem("Download file (show options)") { browser.saveDialog = listOf(item) },
+                )
+            }) {
+                val done = file?.state == Saving.DONE || file?.state == Saving.SKIPPED
+                IconAction(
+                    if (done) "done" else "download", "Download (right-click for options)", Color.White, round, 26.dp,
+                    enabled = !done && file?.state?.isActive != true, onClick = ::download,
+                )
             }
         }
         message?.let {

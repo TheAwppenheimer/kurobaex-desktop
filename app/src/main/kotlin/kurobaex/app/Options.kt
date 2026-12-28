@@ -84,6 +84,9 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     /** KurobaEx shows "5 minutes ago" unless told otherwise. There is more room here. */
     val fullDate = option("post-full-date", true)
 
+    /** Between two updates of a thread that is being kept. */
+    val threadMinutes = Amount("thread-download-minutes", 60, 10..240, this)
+
     val dragToScroll = option("drag-to-scroll", true)
     val albumGrid = option("album-grid", false)
     val albumDetails = option("album-details", true)

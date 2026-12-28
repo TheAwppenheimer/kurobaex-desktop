@@ -6,6 +6,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kurobaex.core.Duplicates
 import kurobaex.core.GroupMatcher
 import kurobaex.core.MatcherPart
 import kurobaex.sites.Archive
@@ -68,7 +69,7 @@ suspend fun runSmokeTest(
                 2 -> """{"posts":[{"no":900,"sub":"Growing thread"},{"no":902,"com":"second"},{"no":903,"com":"new"}]}"""
                 else -> ""
             }.toByteArray()
-            else -> File(samples, path.substringAfterLast('/')).let { if (it.exists()) it.readBytes() else ByteArray(0) }
+            else -> File(samples, if (path.startsWith("/files/")) "sample.png" else path.substringAfterLast('/')).let { if (it.exists()) it.readBytes() else ByteArray(0) }
         }
         if (path == "/check") exchange.responseHeaders.add("Content-Type", "text/html")
         if (path == "/api/test/thread/900.json") {
@@ -141,6 +142,8 @@ suspend fun runSmokeTest(
 
         checkOtherSites(browser, tab, root, pages, screenshots)
         checkArchives(browser, tab, root, pages, screenshots)
+        checkDownloads(browser, tab, board, root, pages, screenshots, showSection)
+        checkSavedThreads(browser, tab, board, root, pages, screenshots, showSection)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -298,13 +301,9 @@ suspend fun runSmokeTest(
         press(KeyEvent.VK_LEFT)
         until("the left arrow to go back") { viewer.index == 0 }
 
-        browser.downloadFolder = Files.createTempDirectory("kurobaex-downloads").toFile()
-        val first = browser.download(items[0].image)
-        val second = browser.download(items[0].image)
-        check(first.name == "sample.png" && second.name == "sample (2).png") { "Wrong names: $first, $second" }
         press(KeyEvent.VK_ESCAPE)
         until("Esc to close the viewer") { browser.viewer == null }
-        println("Smoke: viewer keys, mouse and download ok")
+        println("Smoke: viewer keys and mouse ok")
         delay(500)
 
         val profile = Files.createTempDirectory("kurobaex-check").toFile()
@@ -467,16 +466,17 @@ private suspend fun checkHidingAndAlbums(
     delay(1_500)
     if (screenshots) screenshot("album")
     val album = tab.album!!
-    val savedTo = browser.downloadFolder
-    browser.downloadFolder = Files.createTempDirectory("kurobaex-album").toFile()
+    val folder = Files.createTempDirectory("kurobaex-album").toFile()
+    browser.saveOptions = browser.saveOptions.copy(root = folder.path)
     val pictures = mediaItems(browser, board, tab, tab.posts.items)
     album.selected = pictures.map { it.image.imageUrl }.toSet()
     delay(500)
     if (screenshots) screenshot("albumselect")
-    browser.downloadAll(album, pictures)
-    until("the album to be saved") { pictures.all { album.saving[it.image.imageUrl] == Saving.DONE } }
-    check(browser.downloadFolder.list()!!.size == pictures.size) { "Files are missing" }
-    browser.downloadFolder = savedTo
+    browser.save(pictures)
+    until("the album to be saved") { !browser.downloads.busy }
+    check(pictures.all { browser.downloads.byUrl[it.image.imageUrl]?.state == Saving.DONE }) { "Not saved: ${browser.downloads.summary}" }
+    check(folder.list()!!.isNotEmpty()) { "Files are missing" }
+    browser.downloads.clearFinished()
     press(KeyEvent.VK_ESCAPE)
     until("Esc to end the selection") { album.selected == null }
     press(KeyEvent.VK_ESCAPE)
@@ -636,4 +636,127 @@ private suspend fun checkArchives(browser: Browser, before: ThreadTab, root: Str
     browser.activate(homeBoard)
     browser.activate(before)
     println("Smoke: archives ok")
+}
+
+/** The download queue: names, files that are already there, a failure and another try. */
+private suspend fun checkDownloads(
+    browser: Browser, before: ThreadTab, board: Board, root: String, pages: MutableMap<String, String>, screenshots: Boolean,
+    showSection: (Section) -> Unit,
+) {
+    val downloads = browser.downloads
+    val folder = Files.createTempDirectory("kurobaex-downloads").toFile()
+    browser.saveOptions = browser.saveOptions.copy(root = folder.path, board = true)
+    val place = File(folder, "test")
+    fun item(name: String, address: String) =
+        MediaItem(PostImage(name, "png", "$root/sample.png", "$root/files/$address", false, 1_000, 640, 480), board, 100, 0, 100)
+    fun files() = place.list().orEmpty().sorted()
+
+    browser.save(listOf(item("a cat", "1.png")))
+    until("the first download") { !downloads.busy && files() == listOf("a cat.png") }
+    // Another picture that only has the same name is numbered without a question.
+    browser.save(listOf(item("a cat", "2.png")))
+    until("the second download") { !downloads.busy && files() == listOf("a cat.png", "a cat_(1).png") }
+    // The same picture once more is a question.
+    val again = browser.save(listOf(item("a cat", "1.png"), item("a dog", "3.png")))
+    until("the question about duplicates") { downloads.resolving }
+    check(downloads.duplicates == listOf(again[0]) && again[1].state == Saving.DONE) { "Wrong duplicates" }
+    delay(1_000)
+    if (screenshots) screenshot("duplicates")
+    press(KeyEvent.VK_ESCAPE)
+    until("Esc to put the question off") { !downloads.resolving }
+    downloads.resolve(mapOf(again[0] to Duplicates.SKIP))
+    until("the local file to be kept") { again[0].state == Saving.SKIPPED && files().size == 3 }
+
+    pages["/files/4.png"] = "" // Answered with "not found".
+    val lost = browser.save(listOf(item("a bird", "4.png"), item("a fish", "5.png")))
+    until("the failure to be told") { !downloads.busy && lost[0].state == Saving.FAILED && lost[1].state == Saving.DONE }
+    check("a bird.png" !in files() && files().none { it.endsWith(".part") }) { "Half a file was left behind: ${files()}" }
+    showSection(Section.DOWNLOADS)
+    delay(1_000)
+    if (screenshots) screenshot("downloads")
+    pages.remove("/files/4.png")
+    downloads.retry()
+    until("the second try") { lost[0].state == Saving.DONE && "a bird.png" in files() }
+
+    browser.saveDialog = listOf(item("a cat", "1.png"))
+    delay(1_000)
+    if (screenshots) screenshot("saveoptions")
+    press(KeyEvent.VK_ESCAPE)
+    until("Esc to close the options") { browser.saveDialog == null }
+    downloads.clearFinished()
+    check(downloads.all.isEmpty()) { "Finished downloads are left" }
+    browser.saveOptions = browser.saveOptions.copy(board = false)
+    showSection(Section.BROWSE)
+    browser.activate(before)
+    println("Smoke: downloads ok")
+}
+
+/** A thread is kept, outlives its deletion on the site, is read without the site and exported. */
+private suspend fun checkSavedThreads(
+    browser: Browser, before: ThreadTab, board: Board, root: String, pages: MutableMap<String, String>, screenshots: Boolean,
+    showSection: (Section) -> Unit,
+) {
+    val realApi = Chan4.api
+    val realFiles = Chan4.files
+    Chan4.api = "$root/api"
+    Chan4.files = "$root/files"
+    val saved = browser.savedThreads
+    fun entry() = saved.find("test", 950)
+    val start = """{"posts":[{"no":950,"sub":"A thread to keep","com":"Made-up text","filename":"one","tim":1001,"ext":".png","w":640,"h":480,"fsize":39000},""" +
+        """{"no":951,"com":"<a href=\"#p950\" class=\"quotelink\">&gt;&gt;950</a>","filename":"two","tim":1002,"ext":".png","w":640,"h":480,"fsize":39000}"""
+    pages["/api/test/thread/950.json"] = "$start]}"
+    browser.openThread(board, 950)
+    val open = browser.activeTab!!
+    until("the thread to load") { open.posts.items.size == 2 }
+    browser.threadToSave = open
+    delay(1_000)
+    if (screenshots) screenshot("savethread")
+    browser.threadToSave = null
+    saved.start("test", 950, open.title, null, media = true)
+    until("the thread to be kept") { entry()?.let { it.posts == 2 && it.files == 2 && it.error == null } == true && saved.progress.isEmpty() }
+    check(entry()!!.state == ThreadStatus.RUNNING) { "The thread is not watched" }
+    pages["/api/test/thread/950.json"] = "$start,{\"no\":952,\"com\":\"later\"}]}"
+    check(saved.updateAll()) { "Nothing to update" }
+    until("the new post to be kept") { entry()!!.posts == 3 && saved.progress.isEmpty() }
+    browser.closeTab(open)
+    pages.remove("/api/test/thread/950.json")
+    pages["/files/test/1001.png"] = ""
+    saved.updateAll()
+    until("the end of the thread to be noticed") { entry()!!.state == ThreadStatus.COMPLETED && saved.progress.isEmpty() }
+
+    // Neither the thread nor its picture is on the site any more.
+    browser.openThread(board, 950)
+    val offline = browser.activeTab!!
+    until("the kept thread to open") { offline.posts.items.size == 3 && !offline.posts.loading }
+    check(offline.gone && offline.posts.error == null) { "The kept thread shows ${offline.posts.error}" }
+    val picture = offline.posts.items[0].image!!
+    val file = browser.mediaFile(picture.imageUrl)
+    check(file.startsWith(browser.savedThreadsFolder) && file.length() > 0) { "The picture came from $file" }
+    showSection(Section.DOWNLOADS)
+    browser.showSavedThreads = true
+    delay(1_500)
+    if (screenshots) screenshot("savedthreads")
+
+    val target = Files.createTempDirectory("kurobaex-export").toFile()
+    for (kind in ExportKind.entries) {
+        saved.export(listOf(entry()!!), kind, target).join()
+        check(saved.message == "Exported 1 / 1 to ${target.path}") { "$kind: ${saved.message}" }
+    }
+    fun names(zip: String) = java.util.zip.ZipFile(File(target, zip)).use { file -> file.entries().asSequence().map { it.name }.sorted().toList() }
+    val media = listOf("1001.png", "1002.png", "thumbs/1001s.jpg", "thumbs/1002s.jpg")
+    check(names("test_950.zip") == media + listOf("thread.css", "thread_data.html")) { "Wrong web page: ${names("test_950.zip")}" }
+    check(names("test_950_json.zip") == media + "thread_data.json") { "Wrong JSON: ${names("test_950_json.zip")}" }
+    check(File(target, "test_950").list()!!.sorted() == listOf("1001.png", "1002.png")) { "Wrong media" }
+
+    browser.closeTab(offline)
+    saved.delete(listOf(entry()!!))
+    until("the thread to be deleted") { entry() == null && browser.savedThreadsFolder.list()!!.isEmpty() }
+    browser.showSavedThreads = false
+    saved.message = null
+    pages.remove("/files/test/1001.png")
+    Chan4.api = realApi
+    Chan4.files = realFiles
+    showSection(Section.BROWSE)
+    browser.activate(before)
+    println("Smoke: saved threads ok")
 }

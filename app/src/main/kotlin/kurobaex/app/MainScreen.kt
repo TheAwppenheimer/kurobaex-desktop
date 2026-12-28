@@ -61,9 +61,11 @@ import kotlinx.coroutines.launch
 import kurobaex.core.KurobaTheme
 import kurobaex.core.ProxyConfig
 import kurobaex.core.ProxyType
+import kurobaex.sites.readableSize
 
 enum class Section(val title: String, val icon: String) {
-    BROWSE("Browse", "browse"), BOOKMARKS("Bookmarks", "bookmarks"), SETTINGS("Settings", "settings")
+    BROWSE("Browse", "browse"), BOOKMARKS("Bookmarks", "bookmarks"),
+    DOWNLOADS("Downloads", "download"), SETTINGS("Settings", "settings")
 }
 
 @Composable
@@ -119,6 +121,7 @@ fun MainScreen(
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
                     }
+                    DownloadDialogs(theme, browser)
                     if (drawerOpen) {
                         Box { Drawer(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme) { onDrawer(false) } }
                     }
@@ -152,6 +155,7 @@ private fun SplitPanes(
         Row(Modifier.fillMaxSize()) {
             val left = Modifier.width(total * fraction)
             if (section == Section.BROWSE) CatalogPane(theme, browser, catalogView, onCatalogView, left)
+            else if (section == Section.DOWNLOADS) DownloadsPane(theme, browser, onBrowse, left)
             else BookmarksPane(theme, browser, onBrowse, left)
             // Drag to resize; a double-click goes back to one third. The place is remembered.
             Box(
@@ -202,6 +206,7 @@ private fun SettingsPane(
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    var askClearMedia by remember { mutableStateOf(false) }
     var askClear by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().dragToScroll(scroll).verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -252,6 +257,28 @@ private fun SettingsPane(
             OptionItem("Keep running beside the clock when the window is closed", browser.options.stayInTray)
         }
         AmountSlider("Check while minimized, every", browser.options.backgroundMinutes, " min", 1)
+
+        Text("Downloads", color = Color(theme.accent))
+        Button(onClick = { browser.saveDialog = emptyList() }) { Text("Download settings") }
+        AmountSlider("Thread downloader update interval", browser.options.threadMinutes, " min", 10)
+        val kept = browser.savedThreads
+        Button(enabled = kept.all.any { it.bytes > 0 }, onClick = { askClearMedia = true }) {
+            Text("Clear thread downloader disk cache (${readableSize(kept.all.sumOf { it.bytes })})")
+        }
+        if (askClearMedia) {
+            AlertDialog(
+                onDismissRequest = { askClearMedia = false },
+                title = { Text("Clear thread downloader disk cache?") },
+                text = { Text("This action will delete all downloaded media for all downloading/downloaded threads. Are you sure you want to do that?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        kept.clearMedia()
+                        askClearMedia = false
+                    }) { Text("Clear cache") }
+                },
+                dismissButton = { TextButton(onClick = { askClearMedia = false }) { Text("Do not") } },
+            )
+        }
 
         Text("Proxy (one for all sites; per-site proxies are not built yet)", color = Color(theme.accent))
         Row(verticalAlignment = Alignment.CenterVertically) {
