@@ -119,4 +119,24 @@ class Chan4Test {
         val json = """[{"page":1,"threads":[{"no":5,"replies":2},{"no":6}]},{"page":2,"threads":[{"no":7}]}]"""
         assertEquals(listOf(listOf(5L, 6L), listOf(7L)), Chan4.readPages(json.reader()))
     }
+
+    @Test
+    fun readsTheArchivePage() {
+        val html = """<table id="arc-list"><thead><tr><td>No.</td><td>Excerpt</td></tr></thead><tbody>
+            <tr><td>123</td><td class="teaser-col"><b>Title</b>: some &amp; text</td><td>[<a href="#">View</a>]</td></tr>
+            <tr><td>45</td><td>Other</td><td></td></tr></tbody></table>"""
+        assertEquals(listOf(ArchivedThread(123, "Title: some & text"), ArchivedThread(45, "Other")), Chan4.readArchive(html.reader()))
+        assertEquals(emptyList(), Chan4.readArchive("<p>Nothing".reader()))
+    }
+
+    @Test
+    fun hidingFollowsReplyChains() {
+        val replies = mapOf(1L to listOf(2L, 5L), 2L to listOf(3L), 3L to listOf(4L, 1L))
+        val chain = PostHide(onlyHide = true, withReplies = true)
+        assertEquals(mapOf(2L to true, 3L to true, 4L to true), hiddenPosts(1, replies, mapOf(2L to chain)))
+        assertEquals(mapOf(2L to false), hiddenPosts(1, replies, mapOf(2L to PostHide(onlyHide = false, withReplies = false))))
+        // A restored post also ends the chain behind it.
+        assertEquals(mapOf(2L to true), hiddenPosts(1, replies, mapOf(2L to chain, 3L to chain.copy(restored = true))))
+        assertEquals(emptyMap(), hiddenPosts(1, replies, mapOf(1L to chain)))
+    }
 }

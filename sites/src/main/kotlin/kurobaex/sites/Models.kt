@@ -35,3 +35,6 @@ data class Post(
     /** Removed from the site while the thread was open here. */
     val deleted: Boolean = false,
 )
+
+/** One line of a board's archive. */
+data class ArchivedThread(val number: Long, val text: String)

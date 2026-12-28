@@ -119,6 +119,32 @@ interface BookmarkDao {
     suspend fun removePost(board: String, thread: Long, post: Long)
 }
 
+/** A hidden or removed post. For a hidden thread, [post] is the thread itself. */
+@Entity(tableName = "post_hide", primaryKeys = ["board", "thread", "post"])
+data class HideEntity(
+    val board: String,
+    val thread: Long,
+    val post: Long,
+    val onlyHide: Boolean,
+    val withReplies: Boolean,
+    val restored: Boolean,
+)
+
+@Dao
+interface HideDao {
+    @Query("SELECT * FROM post_hide")
+    suspend fun all(): List<HideEntity>
+
+    @Upsert
+    suspend fun put(hide: HideEntity)
+
+    @Query("DELETE FROM post_hide WHERE board = :board AND thread = :thread AND post = :post")
+    suspend fun remove(board: String, thread: Long, post: Long)
+
+    @Query("DELETE FROM post_hide")
+    suspend fun clear()
+}
+
 @Dao
 interface SettingDao {
     @Query("SELECT value FROM setting WHERE `key` = :key")
@@ -164,9 +190,9 @@ interface PlaceDao {
 @Database(
     entities = [
         SettingEntity::class, HistoryEntity::class, PlaceEntity::class,
-        BookmarkEntity::class, BookmarkGroupEntity::class, SavedPostEntity::class,
+        BookmarkEntity::class, BookmarkGroupEntity::class, SavedPostEntity::class, HideEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -174,13 +200,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun history(): HistoryDao
     abstract fun places(): PlaceDao
     abstract fun bookmarks(): BookmarkDao
+    abstract fun hides(): HideDao
 
     companion object {
         fun open(file: File): AppDatabase =
             Room.databaseBuilder<AppDatabase>(name = file.absolutePath)
                 .setDriver(BundledSQLiteDriver())
                 .setQueryCoroutineContext(Dispatchers.IO)
-                .addMigrations(AddHistory, AddPlaces, AddBookmarks)
+                .addMigrations(AddHistory, AddPlaces, AddBookmarks, AddHides)
                 .build()
     }
 }
@@ -225,6 +252,16 @@ private object AddBookmarks : Migration(3, 4) {
         connection.execSQL(
             "CREATE TABLE IF NOT EXISTS `saved_post` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
                 "`post` INTEGER NOT NULL, PRIMARY KEY(`board`, `thread`, `post`))",
+        )
+    }
+}
+
+private object AddHides : Migration(4, 5) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS `post_hide` (`board` TEXT NOT NULL, `thread` INTEGER NOT NULL, " +
+                "`post` INTEGER NOT NULL, `onlyHide` INTEGER NOT NULL, `withReplies` INTEGER NOT NULL, " +
+                "`restored` INTEGER NOT NULL, PRIMARY KEY(`board`, `thread`, `post`))",
         )
     }
 }

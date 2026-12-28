@@ -3,12 +3,15 @@
 package kurobaex.sites
 
 import com.google.gson.stream.JsonReader
+import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.Reader
 
 object Chan4 {
     /** Changed only by the build check, which must not depend on the real site. */
     var api = "https://a.4cdn.org"
+
+    var site = "https://boards.4chan.org"
 
     val boardsUrl get() = "$api/boards.json"
 
@@ -18,9 +21,12 @@ object Chan4 {
 
     fun pagesUrl(board: String) = "$api/$board/threads.json"
 
-    fun boardPage(board: String) = "https://boards.4chan.org/$board/"
+    /** A web page: 4chan has no program interface with the text of archived threads. */
+    fun archiveUrl(board: String) = "$site/$board/archive"
 
-    fun threadPage(board: String, thread: Long) = "https://boards.4chan.org/$board/thread/$thread"
+    fun boardPage(board: String) = "$site/$board/"
+
+    fun threadPage(board: String, thread: Long) = "$site/$board/thread/$thread"
 
     fun readBoards(source: Reader): List<Board> {
         val boards = mutableListOf<Board>()
@@ -60,6 +66,15 @@ object Chan4 {
             }
         }
         return threads
+    }
+
+    fun readArchive(source: Reader): List<ArchivedThread> {
+        val rows = Jsoup.parse(source.readText()).getElementById("arc-list")?.select("tbody tr").orEmpty()
+        return rows.mapNotNull { row ->
+            val cells = row.select("td")
+            val number = cells.getOrNull(0)?.text()?.toLongOrNull() ?: return@mapNotNull null
+            ArchivedThread(number, cells.getOrNull(1)?.text() ?: return@mapNotNull null)
+        }
     }
 
     /** For each page of a board, the numbers of its threads. */

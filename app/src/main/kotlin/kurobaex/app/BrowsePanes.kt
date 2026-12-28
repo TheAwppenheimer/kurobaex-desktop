@@ -78,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.Board
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.Post
@@ -108,7 +109,8 @@ fun BoardBar(
         IconAction("menu", "History and menu", tint, onClick = onDrawer)
         Text("KurobaEx", Modifier.padding(start = 2.dp, end = 12.dp), color = Color(theme.textHint), fontSize = 13.sp)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(Modifier.weight(1f, fill = false)) {
+            val strip = rememberLazyListState()
+            LazyRow(Modifier.weight(1f, fill = false).dragToScroll(strip, horizontal = true), strip) {
                 items(browser.boardTabs) { tab ->
                     TabHandle(
                         theme, "/${tab.board.code}/",
@@ -165,16 +167,26 @@ fun CatalogPane(
             return@Column
         }
         val board = tab.board
+        tab.archive?.let {
+            ArchivePane(theme, browser, tab, it)
+            return@Column
+        }
+        val hides = browser.hides
+        val removed = tab.catalog.items.filter { hides.ofThread(board.code, it.number)?.onlyHide == false }
+        val threads = remember(tab.catalog.items, browser.order, tab.search, removed) {
+            sortCatalog(tab.catalog.items - removed.toSet(), browser.order, System.currentTimeMillis() / 1000)
+                .filter { matchesSearch(it, tab.search.orEmpty()) }
+        }
+        tab.album?.let {
+            Album(theme, browser, it, board, null, threads, "/${board.code}/ album") { tab.album = null }
+            return@Column
+        }
         CatalogBar(theme, browser, tab, view, onView)
         tab.search?.let { text ->
             OutlinedTextField(
                 text, { tab.search = it }, label = { Text("Search in /${board.code}/") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
             )
-        }
-        val threads = remember(tab.catalog.items, browser.order, tab.search) {
-            sortCatalog(tab.catalog.items, browser.order, System.currentTimeMillis() / 1000)
-                .filter { matchesSearch(it, tab.search.orEmpty()) }
         }
         Content(theme, browser, tab.catalog, { browser.reloadCatalog(tab) }) {
             if (threads.isEmpty() && !tab.search.isNullOrBlank()) {
@@ -230,6 +242,7 @@ private fun CatalogBar(
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Ask?>(null) }
     val page = Chan4.boardPage(tab.board.code)
 
@@ -250,13 +263,13 @@ private fun CatalogBar(
 
                 CatalogView.entries.filter { it != view }.forEach { other -> Entry(other.title) { onView(other) } }
                 Entry("Sort") { sorting = true }
-                MissingItem("Catalog album")
+                Entry("Catalog album") { browser.openAlbum(null) }
                 Entry("Open in a browser") { browser.openWebsite(page) }
                 Entry("Open catalog/thread by any identifier") { asking = Ask.IDENTIFIER }
                 Entry("Open media (image/video) by url") { asking = Ask.MEDIA }
                 Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
-                MissingItem("View board archive")
-                MissingItem("View manually hidden/removed threads")
+                Entry("View board archive") { browser.openArchive(tab) }
+                Entry("View manually hidden/removed threads") { showHidden = true }
                 Entry("Top") { scope.launch { tab.scrollTo(view, 0) } }
                 Entry("Bottom") { scope.launch { tab.scrollTo(view, tab.catalog.items.lastIndex.coerceAtLeast(0)) } }
             }
@@ -272,6 +285,13 @@ private fun CatalogBar(
                     }
                 }
             }
+        }
+    }
+    if (showHidden) {
+        val code = tab.board.code
+        val hidden = tab.catalog.items.mapNotNull { post -> browser.hides.ofThread(code, post.number)?.let { post to it.onlyHide } }
+        HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.hides.remove(code, it.number, it.number) } }) {
+            showHidden = false
         }
     }
     asking?.let { ask ->
@@ -323,15 +343,15 @@ private fun Catalog(
     when (view) {
         CatalogView.LIST ->
             ScrollingList(threads, tab.listState) {
-                ThreadMenu(browser, board, it) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
+                CatalogEntry(theme, browser, board, it) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
             }
         CatalogView.GRID -> Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                GridCells.Adaptive(cell), Modifier.fillMaxSize().padding(end = 10.dp), tab.gridState,
+                GridCells.Adaptive(cell), Modifier.fillMaxSize().padding(end = 10.dp).dragToScroll(tab.gridState), tab.gridState,
                 PaddingValues(6.dp), verticalArrangement = gap, horizontalArrangement = gap,
             ) {
                 items(threads) {
-                    ThreadMenu(browser, board, it) {
+                    CatalogEntry(theme, browser, board, it) {
                         CatalogCard(theme, browser, board, it, threads, Modifier.height(cardHeight)) { onOpen(it) }
                     }
                 }
@@ -342,12 +362,24 @@ private fun Catalog(
         }
         // Compose has no scrollbar for this layout; the mouse wheel works.
         CatalogView.STAGGER -> LazyVerticalStaggeredGrid(
-            StaggeredGridCells.Adaptive(cell), Modifier.fillMaxSize(), tab.staggeredState,
+            StaggeredGridCells.Adaptive(cell), Modifier.fillMaxSize().dragToScroll(tab.staggeredState), tab.staggeredState,
             contentPadding = PaddingValues(6.dp), verticalItemSpacing = 6.dp, horizontalArrangement = gap,
         ) {
             items(threads) {
-                ThreadMenu(browser, board, it) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
+                CatalogEntry(theme, browser, board, it) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
             }
+        }
+    }
+}
+
+/** A thread in the catalog, or the line that is left of it when it is hidden. */
+@Composable
+private fun CatalogEntry(theme: KurobaTheme, browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
+    ThreadMenu(browser, board, post) {
+        if (browser.isHidden(board, null, post)) {
+            HiddenLine(theme, post, removed = false) { browser.hides.remove(board.code, post.number, post.number) }
+        } else {
+            content()
         }
     }
 }
@@ -364,6 +396,12 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
             return@Column
         }
         TabStrip(theme, browser, tab)
+        HideQuestion(tab, browser)
+        LaunchedEffect(tab, tab.goTo) { if (tab.goTo != null) tab.album = null }
+        tab.album?.let {
+            Album(theme, browser, it, tab.board, tab, tab.posts.items, tab.title) { tab.album = null }
+            return@Column
+        }
         ThreadBar(theme, browser, tab)
         if (tab.search != null) ThreadSearch(theme, tab)
         key(tab) {
@@ -378,6 +416,9 @@ fun ThreadPane(theme: KurobaTheme, browser: Browser, visible: Boolean, modifier:
                     ScrollingList(
                         posts, tab.listState,
                         footer = if (posts.isEmpty()) null else ({ ThreadStatus(theme, browser, tab) }),
+                        overText = true,
+                        // A removed post takes no room but keeps its place, which others count on.
+                        leaveOut = { tab.hidden[it.number] == false },
                     ) { ThreadPost(theme, browser, tab, it, isFound = found != null && posts.getOrNull(found) === it) }
                 }
                 NewPosts(theme, tab, Modifier.align(Alignment.BottomCenter))
@@ -414,6 +455,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
     val page = Chan4.threadPage(tab.board.code, tab.number)
     PaneBar(theme, "/${tab.board.code}/  ${tab.title}", "${tab.posts.items.size} posts") {
         val marked = browser.bookmarks.find(tab.board.code, tab.number) != null
@@ -421,6 +463,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
             if (marked) "bookmark" else "bookmark-off", if (marked) "Remove the bookmark" else "Bookmark this thread",
             if (marked) Color(theme.accent) else tint,
         ) { browser.toggleBookmark(tab) }
+        IconAction("album", "All pictures and videos of this thread", tint) { browser.openAlbum(tab) }
         IconAction("search", "Search this thread (Ctrl+F)", tint) { tab.search = if (tab.search == null) "" else null }
         IconAction("reload", "Refresh this thread", tint) { browser.reloadThread(tab) }
         Box {
@@ -434,7 +477,7 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
 
                 MissingItem("Reply")
                 MissingItem("Start thread download")
-                MissingItem("View manually hidden/removed posts")
+                Entry("View manually hidden/removed posts") { showHidden = true }
                 MissingItem("Open in archive")
                 Entry("Open in a browser") { browser.openWebsite(page) }
                 Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
@@ -443,6 +486,10 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
                 Entry("Bottom") { scope.launch { tab.listState.scrollToItem(tab.posts.items.size) } }
             }
         }
+    }
+    if (showHidden) {
+        val hidden = tab.posts.items.mapNotNull { post -> tab.hidden[post.number]?.let { post to it } }
+        HiddenList(theme, "posts", hidden, { chosen -> chosen.forEach { browser.restore(tab, it.number) } }) { showHidden = false }
     }
     if (asking) {
         AskDialog(Ask.POST, { asking = false }) { text ->
@@ -460,12 +507,13 @@ private fun ThreadSearch(theme: KurobaTheme, tab: ThreadTab) {
     val focus = remember { FocusRequester() }
     val text = tab.search.orEmpty()
     LaunchedEffect(tab) { focus.requestFocus() }
-    LaunchedEffect(tab, text, tab.posts.items) {
+    LaunchedEffect(tab, text, tab.posts.items, tab.hidden) {
+        val hidden = tab.hidden
         delay(150) // Waits for a pause in typing.
         val posts = tab.posts.items
         val wasAt = tab.found.getOrNull(tab.foundPlace)
         val found = withContext(Dispatchers.Default) {
-            if (text.isBlank()) emptyList() else posts.indices.filter { matchesSearch(posts[it], text) }
+            if (text.isBlank()) emptyList() else posts.indices.filter { posts[it].number !in hidden && matchesSearch(posts[it], text) }
         }
         tab.found = found
         tab.foundPlace = found.indexOf(wasAt).coerceAtLeast(0)
@@ -565,7 +613,7 @@ private fun NewPosts(theme: KurobaTheme, tab: ThreadTab, modifier: Modifier) {
 private fun TabStrip(theme: KurobaTheme, browser: Browser, active: ThreadTab) {
     val state = rememberLazyListState()
     LaunchedEffect(active) { state.animateScrollToItem(browser.tabs.indexOf(active).coerceAtLeast(0)) }
-    LazyRow(Modifier.fillMaxWidth().background(Color(theme.backSecondary)), state) {
+    LazyRow(Modifier.fillMaxWidth().background(Color(theme.backSecondary)).dragToScroll(state, horizontal = true), state) {
         items(browser.tabs) { tab ->
             TabHandle(theme, tab.title, tab == active, { browser.activate(tab) }, { browser.closeTab(tab) })
         }
@@ -621,7 +669,8 @@ fun QuotePopup(theme: KurobaTheme, browser: Browser, tab: ThreadTab, onShowInThr
                 }
             }
             if (shown.isEmpty()) Text("This post is not in the thread. It may have been deleted.", Modifier.padding(16.dp))
-            LazyColumn(Modifier.weight(1f, fill = false)) {
+            val list = rememberLazyListState()
+            LazyColumn(Modifier.weight(1f, fill = false).dragToScroll(list, overText = true), list) {
                 items(shown) {
                     ThreadPost(theme, browser, tab, it)
                     Divider()
@@ -643,7 +692,7 @@ fun PaneBar(
         Modifier.fillMaxWidth().background(Color(theme.primary)).padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) IconAction("back", "Back to the list of boards", Color(theme.textPrimary), onClick = onBack)
+        if (onBack != null) IconAction("back", "Back", Color(theme.textPrimary), onClick = onBack)
         Column(Modifier.weight(1f).heightIn(min = 40.dp), verticalArrangement = Arrangement.Center) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, color = Color(theme.textHint), fontSize = 12.sp)
@@ -653,7 +702,7 @@ fun PaneBar(
 }
 
 @Composable
-private fun <T> Content(
+fun <T> Content(
     theme: KurobaTheme,
     browser: Browser,
     state: Loadable<T>,
@@ -682,15 +731,18 @@ private fun <T> Content(
 }
 
 @Composable
-private fun <T> ScrollingList(
+fun <T> ScrollingList(
     items: List<T>,
     state: LazyListState = rememberLazyListState(),
     footer: (@Composable () -> Unit)? = null,
+    overText: Boolean = false,
+    leaveOut: (T) -> Boolean = { false },
     row: @Composable (T) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp), state) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 10.dp).dragToScroll(state, overText = overText), state) {
             items(items) { item ->
+                if (leaveOut(item)) return@items
                 row(item)
                 Divider()
             }

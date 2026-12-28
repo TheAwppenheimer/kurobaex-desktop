@@ -30,6 +30,9 @@ class DatabaseTest {
             val bookmark = BookmarkEntity("g", 5, "Title", null, DEFAULT_GROUP, created = 1, position = 1)
             database.bookmarks().put(listOf(bookmark))
             assertEquals(listOf(bookmark), database.bookmarks().all())
+            val hide = HideEntity("g", 5, 6, onlyHide = true, withReplies = false, restored = false)
+            database.hides().put(hide)
+            assertEquals(listOf(hide), database.hides().all())
         }
         database.close()
     }

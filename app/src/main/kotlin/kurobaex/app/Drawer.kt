@@ -227,7 +227,7 @@ private fun ColumnScope.HistoryItems(
         val end = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         if (browser.options.drawerGrid.on) {
             val state = rememberLazyGridState()
-            LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(end = 8.dp), state) {
+            LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(end = 8.dp).dragToScroll(state), state) {
                 items(entries, key = { "${it.board}/${it.thread}" }) { entry ->
                     HistoryEntry(theme, browser, entry, selected, onOpen, onSelect) {
                         Column(Modifier.fillMaxWidth().padding(2.dp)) {
@@ -246,7 +246,7 @@ private fun ColumnScope.HistoryItems(
             VerticalScrollbar(rememberScrollbarAdapter(state), end)
         } else {
             val state = rememberLazyListState()
-            LazyColumn(Modifier.fillMaxSize().padding(end = 8.dp), state) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = 8.dp).dragToScroll(state), state) {
                 items(entries, key = { "${it.board}/${it.thread}" }) { entry ->
                     HistoryEntry(theme, browser, entry, selected, onOpen, onSelect) {
                         Row(Modifier.fillMaxWidth().padding(2.dp), verticalAlignment = Alignment.CenterVertically) {

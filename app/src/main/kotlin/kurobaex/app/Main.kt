@@ -97,6 +97,7 @@ fun main(args: Array<String>) {
     val savedBookmarks = if (smokeTest) emptyList() else runBlocking { database.bookmarks().all() }
     val savedGroups = if (smokeTest) emptyList() else runBlocking { database.bookmarks().groups() }
     val savedPosts = if (smokeTest) emptyList() else runBlocking { database.bookmarks().posts() }
+    val savedHides = if (smokeTest) emptyList() else runBlocking { database.hides().all() }
     val savedTheme = saved["theme"]
     val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
@@ -123,7 +124,7 @@ fun main(args: Array<String>) {
             val history = History(database.history(), scope, options, savedHistory)
             val places = Places(database.places(), scope, savedPlaces)
             val bookmarks = Bookmarks(database.bookmarks(), scope, options, savedBookmarks, savedGroups, savedPosts)
-            Browser(scope, directory, options, history, places, bookmarks, ::save) { proxy }.also {
+            Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), ::save) { proxy }.also {
                 it.loadBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
@@ -204,6 +205,7 @@ fun main(args: Array<String>) {
                         drawerOpen = false
                         true
                     }
+                    escape && section == Section.BROWSE && browser.closeSidePage() -> true
                     event.key == Key.F5 -> {
                         browser.refresh()
                         true

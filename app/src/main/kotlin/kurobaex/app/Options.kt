@@ -76,6 +76,13 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val bookmarkGoesWithHistory = option("delete-bookmark-with-history", false)
     val historyGoesWithBookmark = option("delete-history-with-bookmark", false)
 
+    val dragToScroll = option("drag-to-scroll", true)
+    val albumGrid = option("album-grid", false)
+    val albumDetails = option("album-details", true)
+
+    /** 0 means as many as fit. */
+    val albumColumns = Amount("album-columns", 0, 0..10, this)
+
     /** Everything on screen, in percent. */
     val zoom = Amount("zoom", 100, 50..200, this)
 

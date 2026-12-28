@@ -33,7 +33,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "KurobaEx Desktop"
-            packageVersion = "0.8.0"
+            packageVersion = "0.9.0"
             description = "Unofficial Windows port of KurobaEx (GPLv3)"
             includeAllModules = true
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))

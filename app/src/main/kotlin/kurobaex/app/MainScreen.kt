@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
@@ -33,6 +34,7 @@ import androidx.compose.material.RadioButton
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
@@ -102,7 +104,7 @@ fun MainScreen(
     onProxy: (ProxyConfig?) -> Unit,
 ) {
     KurobaMaterial(theme) {
-        Surface(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalDragToScroll provides browser.options.dragToScroll.on) { Surface(Modifier.fillMaxSize()) {
             Column {
                 BoardBar(theme, browser, section, window, onSection) { onDrawer(!drawerOpen) }
                 // Everything else opens below the top bar, so the window can always be moved and closed.
@@ -120,7 +122,7 @@ fun MainScreen(
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -198,18 +200,37 @@ private fun SettingsPane(
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    var askClear by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().dragToScroll(scroll).verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onBack) { Text("Back to browsing") }
         Text("Appearance", color = Color(theme.accent))
         Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
         AmountSlider("Thumbnail size", browser.options.thumbnails)
         AmountSlider("Size of everything", browser.options.zoom)
+        OptionItem("Drag with the mouse to scroll, as on a touch screen", browser.options.dragToScroll)
 
         Text("Threads", color = Color(theme.accent))
         Column {
             OptionItem("Automatically refresh the open thread", browser.options.autoRefresh)
             OptionItem("Mark unseen posts", browser.options.markUnseen)
             OptionItem("Dim threads you have opened in the catalog", browser.options.markSeenThreads)
+        }
+        Button(enabled = browser.hides.count > 0, onClick = { askClear = true }) {
+            Text("Clear all post hides (${browser.hides.count})")
+        }
+        if (askClear) {
+            AlertDialog(
+                onDismissRequest = { askClear = false },
+                text = { Text("Show all hidden and removed threads and posts again?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        browser.hides.clear()
+                        askClear = false
+                    }) { Text("Yes") }
+                },
+                dismissButton = { TextButton(onClick = { askClear = false }) { Text("Do not") } },
+            )
         }
 
         Text("Bookmarks", color = Color(theme.accent))

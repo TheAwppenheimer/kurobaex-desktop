@@ -52,6 +52,7 @@ import kurobaex.sites.Board
 import kurobaex.sites.Chan4
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
+import kurobaex.sites.PostHide
 import kurobaex.sites.PostLink
 import kurobaex.sites.Span
 import kurobaex.sites.SpanKind
@@ -75,6 +76,16 @@ fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable 
                 ContextMenuItem(if (marked) "Remove the bookmark" else "Bookmark") {
                     browser.toggleBookmark(board.code, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
                 },
+                if (browser.isHidden(board, null, post)) {
+                    ContextMenuItem("Show again") { browser.hides.remove(board.code, post.number, post.number) }
+                } else {
+                    ContextMenuItem("Hide") {
+                        browser.hides.put(board.code, post.number, post.number, PostHide(onlyHide = true, withReplies = false))
+                    }
+                },
+                ContextMenuItem("Remove") {
+                    browser.hides.put(board.code, post.number, post.number, PostHide(onlyHide = false, withReplies = false))
+                },
                 ContextMenuItem("Open in a browser") { browser.openWebsite(page) },
                 ContextMenuItem("Copy the link") { clipboard.setText(AnnotatedString(page)) },
             )
@@ -89,10 +100,13 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
     val clipboard = LocalClipboardManager.current
     ContextMenuDataProvider(
         items = {
-            listOf(
+            listOfNotNull(
                 ContextMenuItem(if (isMine) "Unmark as my post" else "Mark as my post") {
                     browser.bookmarks.toggleMine(tab.board.code, tab.number, post.number)
                 },
+                // The first post is hidden from the catalog, together with its thread.
+                ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
+                ContextMenuItem("Remove") { tab.hideQuestion = post.number to false }.takeIf { post.number != tab.number },
                 ContextMenuItem("Copy the post's text") {
                     clipboard.setText(AnnotatedString(commentSpans(post.commentHtml).joinToString("") { it.text }))
                 },
@@ -150,6 +164,9 @@ private const val FADE_MS = 4_000
 /** A post in a thread or a quote popup, with clickable quotes and links. */
 @Composable
 fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean = false) {
+    tab.hidden[post.number]?.let { onlyHide ->
+        return HiddenLine(theme, post, removed = !onlyHide) { browser.restore(tab, post.number) }
+    }
     val mine = browser.bookmarks.myPosts(tab.board.code, tab.number)
     PostMenu(browser, tab, post, post.number in mine) { PostContent(theme, browser, tab, post, isFound, mine) }
 }
@@ -328,9 +345,7 @@ private fun PostThumbnail(
     }
     Box(
         modifier.clickable {
-            val files = all.withIndex().mapNotNull { (place, other) ->
-                other.image?.let { MediaItem(it, board, other.number, place) }
-            }
+            val files = mediaItems(browser, board, tab, all)
             // Compared by identity, because two posts can hold the same file.
             browser.showMedia(files, files.indexOfFirst { it.image === image }.coerceAtLeast(0), tab)
         },

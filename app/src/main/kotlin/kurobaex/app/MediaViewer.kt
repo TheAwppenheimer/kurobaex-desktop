@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Text
@@ -321,6 +322,12 @@ private fun BoxScope.TopBar(theme: KurobaTheme, browser: Browser, state: ViewerS
         Box {
             IconAction("more", "Viewer options", Color.White) { menu = true }
             DropdownMenu(menu, { menu = false }) {
+                if (state.items[state.index].post != null) {
+                    DropdownMenuItem(onClick = {
+                        browser.openAlbum(state.tab)
+                        onClose()
+                    }) { Text("Open album", fontSize = 14.sp) }
+                }
                 OptionItem("Allow image transparency", options.transparency)
                 OptionItem("Auto reveal image spoilers", options.revealSpoilers)
                 OptionItem("Enable automatic video looping", options.loop)

@@ -145,7 +145,7 @@ fun BookmarksPane(theme: KurobaTheme, browser: Browser, onBack: () -> Unit, modi
             val grid = options.bookmarksGrid.on
             LazyVerticalGrid(
                 if (grid) GridCells.Adaptive(130.dp) else GridCells.Fixed(1),
-                Modifier.fillMaxSize().padding(end = 10.dp), state,
+                Modifier.fillMaxSize().padding(end = 10.dp).dragToScroll(state), state,
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 for (group in bookmarks.groups) {
@@ -312,7 +312,8 @@ private fun ChooseGroup(browser: Browser, onClose: () -> Unit, onChoose: (Long) 
     AlertDialog(
         onDismissRequest = onClose,
         text = {
-            Column(Modifier.width(360.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            Column(Modifier.width(360.dp).heightIn(max = 420.dp).dragToScroll(scroll).verticalScroll(scroll)) {
                 Text("Select existing group")
                 bookmarks.groups.forEach { group ->
                     Text(group.name, Modifier.fillMaxWidth().clickable { onChoose(group.id) }.padding(10.dp))
@@ -359,7 +360,8 @@ private fun GroupSettings(theme: KurobaTheme, bookmarks: Bookmarks, onClose: () 
     AlertDialog(
         onDismissRequest = onClose,
         text = {
-            Column(Modifier.width(560.dp).heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            Column(Modifier.width(560.dp).heightIn(max = 480.dp).dragToScroll(scroll).verticalScroll(scroll)) {
                 if (group == null) {
                     Text("New bookmarks go to the first group whose matchers fit, otherwise to the default group.", color = Color(theme.textHint))
                     bookmarks.groups.forEach { item ->

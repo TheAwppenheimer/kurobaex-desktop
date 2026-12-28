@@ -11,6 +11,7 @@ import kurobaex.core.MatcherPart
 import kurobaex.sites.Board
 import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
+import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import okhttp3.Request
@@ -132,6 +133,104 @@ suspend fun runSmokeTest(
         check(browser.tabs.size == 6 && browser.activeTab == browser.tabs.last()) { "Closing a tab went wrong" }
         withTimeout(5_000) { while (dao.get("tabs")?.contains("Sample thread 6") != true) delay(50) }
         println("Smoke: catalog, tabs and popup ok")
+
+        // Dragging lists with the mouse, as real mouse moves.
+        browser.activate(browser.boardTabs.first())
+        browser.activate(tab)
+        showView(CatalogView.LIST)
+        delay(1_000)
+        fun offset() = tab.listState.firstVisibleItemIndex to tab.listState.firstVisibleItemScrollOffset
+        fun catalogOffset() = browser.activeBoard!!.listState.let { it.firstVisibleItemIndex to it.firstVisibleItemScrollOffset }
+        check(offset() == (0 to 0)) { "The thread does not start at the top: ${offset()}" }
+        dragMouse(part(0.75, 0.8), part(0.75, 0.4))
+        until("the thread to be dragged") { offset().first >= 2 }
+        delay(1_500)
+        val rested = offset()
+        dragMouse(part(0.75, 0.3), part(0.75, 0.9))
+        until("the thread to be dragged back") { offset().first < rested.first }
+        dragMouse(part(0.75, 0.3), part(0.75, 0.9))
+        until("the top to be reached") { offset() == (0 to 0) }
+        dragMouse(part(0.15, 0.8), part(0.15, 0.4))
+        until("the catalog to be dragged") { catalogOffset() != (0 to 0) }
+        delay(1_500)
+        check(browser.activeTab == tab && browser.viewer == null) { "A drag was taken for a click" }
+        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+        clipboard.setContents(java.awt.datatransfer.StringSelection("nothing"), null)
+        // Over text, holding first selects instead.
+        val words = part(0.71, 0.335)
+        dragMouse(words, Point(words.x + 150, words.y + 60), hold = 600)
+        delay(300)
+        if (screenshots) screenshot("selection")
+        pressWith(KeyEvent.VK_CONTROL, KeyEvent.VK_C)
+        delay(500)
+        val copied = runCatching { clipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as String }.getOrNull()
+        check(offset() == (0 to 0) && copied != "nothing" && !copied.isNullOrBlank()) { "Text was not selected: ${offset()}, $copied" }
+        println("Smoke: dragging and selecting text ok, copied ${copied.length} letters")
+        showSection(Section.SETTINGS)
+        delay(700)
+        dragMouse(part(0.7, 0.8), part(0.7, 0.3))
+        delay(1_500)
+        if (screenshots) screenshot("settingsdragged")
+        showSection(Section.BROWSE)
+        delay(500)
+
+        // Hiding.
+        val hides = browser.hides
+        hides.put("test", 100, 101, PostHide(onlyHide = true, withReplies = false))
+        hides.put("test", 100, 102, PostHide(onlyHide = false, withReplies = false))
+        hides.put("test", 101, 101, PostHide(onlyHide = true, withReplies = false))
+        hides.put("test", 102, 102, PostHide(onlyHide = false, withReplies = false))
+        check(tab.hidden == mapOf(101L to true, 102L to false)) { "Wrong posts are hidden: ${tab.hidden}" }
+        browser.activeBoard!!.scrollTo(CatalogView.LIST, 0)
+        delay(700)
+        if (screenshots) screenshot("hidden")
+        tab.hideQuestion = 103L to true
+        delay(700)
+        if (screenshots) screenshot("hidequestion")
+        tab.hideQuestion = null
+        browser.restore(tab, 101)
+        check(101L !in tab.hidden) { "A post did not come back" }
+        hides.clear()
+        check(tab.hidden.isEmpty()) { "Hidden posts are left" }
+
+        // Albums.
+        browser.openAlbum(null)
+        browser.openAlbum(tab)
+        delay(1_500)
+        if (screenshots) screenshot("album")
+        val album = tab.album!!
+        val savedTo = browser.downloadFolder
+        browser.downloadFolder = Files.createTempDirectory("kurobaex-album").toFile()
+        val pictures = mediaItems(browser, board, tab, tab.posts.items)
+        album.selected = pictures.mapNotNull { it.post }.toSet()
+        delay(500)
+        if (screenshots) screenshot("albumselect")
+        browser.downloadAll(album, pictures)
+        until("the album to be saved") { pictures.all { album.saving[it.post] == Saving.DONE } }
+        check(browser.downloadFolder.list()!!.size == pictures.size) { "Files are missing" }
+        browser.downloadFolder = savedTo
+        press(KeyEvent.VK_ESCAPE)
+        until("Esc to end the selection") { album.selected == null }
+        press(KeyEvent.VK_ESCAPE)
+        until("Esc to close the album") { tab.album == null }
+        browser.activeBoard!!.album = null
+
+        // The archive page of a board.
+        val realSite = Chan4.site
+        Chan4.site = root
+        pages["/test/archive"] = "<table id='arc-list'><tbody>" +
+            (1..60).joinToString("") { "<tr><td>${5000 - it}</td><td><b>Old thread $it</b>: made-up text</td><td></td></tr>" } + "</tbody></table>"
+        browser.openArchive(browser.activeBoard!!)
+        until("the archive to load") { browser.activeBoard!!.archive!!.threads.items.size == 60 }
+        delay(500)
+        if (screenshots) screenshot("archive")
+        pages.remove("/test/archive")
+        browser.loadArchive(browser.activeBoard!!)
+        until("a missing archive to be told") { browser.activeBoard!!.archive!!.threads.error?.contains("no archive") == true }
+        press(KeyEvent.VK_ESCAPE)
+        until("Esc to close the archive") { browser.activeBoard!!.archive == null }
+        Chan4.site = realSite
+        println("Smoke: hiding, albums and archive ok")
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -320,15 +419,25 @@ private suspend fun until(what: String, done: () -> Boolean) = try {
 }
 
 /** Presses, moves and releases the left button. With the same start and end it is a click. */
-private suspend fun dragMouse(from: Point, to: Point) = withContext(Dispatchers.IO) {
+private suspend fun dragMouse(from: Point, to: Point, hold: Int = 0) = withContext(Dispatchers.IO) {
     Robot().apply {
         autoDelay = 20
         mouseMove(from.x, from.y)
         mousePress(InputEvent.BUTTON1_DOWN_MASK)
+        if (hold > 0) delay(hold)
         if (from != to) for (step in 1..10) {
             mouseMove(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10)
         }
         mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+    }
+}
+
+private suspend fun pressWith(modifier: Int, key: Int) = withContext(Dispatchers.IO) {
+    Robot().apply {
+        keyPress(modifier)
+        keyPress(key)
+        keyRelease(key)
+        keyRelease(modifier)
     }
 }
 

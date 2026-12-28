@@ -30,6 +30,7 @@ import kurobaex.sites.CatalogOrder
 import kurobaex.sites.Chan4
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
+import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import kurobaex.sites.ThreadLink
@@ -64,6 +65,7 @@ class Browser(
     val history: History,
     val places: Places,
     val bookmarks: Bookmarks,
+    val hides: Hides,
     private val save: (String, String) -> Unit,
     private val proxy: () -> ProxyConfig?,
 ) {
@@ -188,6 +190,54 @@ class Browser(
         }
     }
 
+    fun openArchive(tab: BoardTab) {
+        tab.archive = BoardArchive()
+        loadArchive(tab)
+    }
+
+    fun loadArchive(tab: BoardTab) {
+        val archive = tab.archive ?: return
+        archive.job?.cancel()
+        archive.job = load(archive.threads.items, { archive.threads = it }) {
+            try {
+                api(Chan4.archiveUrl(tab.board.code), Chan4::readArchive)
+            } catch (_: PageGone) {
+                throw IOException("Board /${tab.board.code}/ has no archive.")
+            }
+        }
+    }
+
+    /** Opens the album of a thread, or of the catalog when [tab] is null. */
+    fun openAlbum(tab: ThreadTab?) {
+        if (tab != null) tab.album = AlbumState() else activeBoard?.album = AlbumState()
+    }
+
+    /** Esc: closes an open album or archive. Returns false when there is none. */
+    fun closeSidePage(): Boolean {
+        val thread = activeTab
+        val board = activeBoard.takeIf { !choosingBoard }
+        when {
+            thread?.album != null -> if (thread.album?.selected != null) thread.album?.selected = null else thread.album = null
+            board?.album != null -> if (board.album?.selected != null) board.album?.selected = null else board.album = null
+            board?.archive != null -> board.archive = null
+            else -> return false
+        }
+        return true
+    }
+
+    // ---- hidden threads and posts
+
+    /** [tab] is null for a thread in the catalog. */
+    fun isHidden(board: Board, tab: ThreadTab?, post: Post): Boolean =
+        if (tab != null) post.number in tab.hidden else hides.ofThread(board.code, post.number) != null
+
+    fun restore(tab: ThreadTab, post: Long) {
+        val chain = hides.of(tab.board.code, tab.number)[post]?.withReplies ?: false
+        hides.remove(tab.board.code, tab.number, post)
+        // Still hidden as an answer to a hidden post: then it needs a note of its own.
+        if (post in tab.hidden) hides.put(tab.board.code, tab.number, post, PostHide(true, chain, restored = true))
+    }
+
     fun closeBoard(tab: BoardTab) {
         val position = boardTabs.indexOf(tab)
         if (position < 0) return
@@ -243,7 +293,7 @@ class Browser(
     /** Opens a thread in its own tab, or switches to the tab that already has it. */
     fun openThread(owner: Board, number: Long, post: Long? = null) {
         val tab = tabs.firstOrNull { it.board.code == owner.code && it.number == number }
-            ?: ThreadTab(owner, number, "No.$number", places.find(owner.code, number)).also { tabs.add(it) }
+            ?: ThreadTab(owner, number, "No.$number", places.find(owner.code, number), hides).also { tabs.add(it) }
         history.visited(owner.code, number, tab.title)
         tab.popups.clear()
         if (post != null) tab.goTo = post
@@ -515,7 +565,7 @@ class Browser(
 
     fun restoreTabs() {
         val saved = runCatching { Gson().fromJson(options.saved["tabs"], SavedTabs::class.java) }.getOrNull() ?: return
-        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title, places.find(it.board.code, it.number)) })
+        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title, places.find(it.board.code, it.number), hides) })
         tabs.getOrNull(saved.active)?.let(::activate)
     }
 
@@ -536,7 +586,11 @@ class Browser(
     /** F5: reload whatever is on screen. */
     fun refresh() {
         val catalog = activeBoard
-        if (choosingBoard || catalog == null) loadBoards() else reloadCatalog(catalog)
+        when {
+            choosingBoard || catalog == null -> loadBoards()
+            catalog.archive != null -> loadArchive(catalog)
+            else -> reloadCatalog(catalog)
+        }
         activeTab?.let(::reloadThread)
     }
 
@@ -550,7 +604,7 @@ class Browser(
             history.visited(board.code, 0, "/${board.code}/ ${board.title}")
         }
         for (thread in threads) {
-            val tab = ThreadTab(boards[0], thread.number, threadTitle(thread))
+            val tab = ThreadTab(boards[0], thread.number, threadTitle(thread), null, hides)
             tab.job = Job().apply { complete() }
             tab.show(Loadable(posts))
             tab.nextRefresh = Long.MAX_VALUE
@@ -575,6 +629,31 @@ class Browser(
         return withContext(Dispatchers.IO) {
             downloadFolder.mkdirs()
             freeFile(downloadFolder, safeFileName(image.fileName, image.extension)).also { source.copyTo(it) }
+        }
+    }
+
+    /** One after another. Goes on when the album is closed. */
+    fun downloadAll(album: AlbumState, items: List<MediaItem>) {
+        val waiting = items.filter { item -> album.saving[item.post].let { it == null || it == Saving.FAILED } }
+        if (waiting.isEmpty()) return
+        waiting.forEach { album.saving[it.post!!] = Saving.WAITING }
+        album.message = "Saving ${waiting.size} files..."
+        scope.launch {
+            var failed = 0
+            for (item in waiting) {
+                album.saving[item.post!!] = Saving.RUNNING
+                album.saving[item.post] = try {
+                    download(item.image)
+                    Saving.DONE
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failed++
+                    Saving.FAILED
+                }
+            }
+            album.message = "Saved ${waiting.size - failed} files to ${downloadFolder.path}" +
+                if (failed > 0) ". $failed failed; download them again to retry." else ""
         }
     }
 

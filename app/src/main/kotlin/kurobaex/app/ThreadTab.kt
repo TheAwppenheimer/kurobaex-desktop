@@ -3,6 +3,7 @@ package kurobaex.app
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -12,6 +13,7 @@ import kotlinx.coroutines.Job
 import kurobaex.sites.Board
 import kurobaex.sites.Post
 import kurobaex.sites.commentSpans
+import kurobaex.sites.hiddenPosts
 import kurobaex.sites.repliesByPost
 
 data class SavedTab(val board: Board, val number: Long, val title: String)
@@ -26,6 +28,10 @@ class BoardTab(val board: Board) {
 
     /** The search text, or null when the search box is closed. */
     var search by mutableStateOf<String?>(null)
+
+    /** Shown instead of the catalog while they are not null. */
+    var archive by mutableStateOf<BoardArchive?>(null)
+    var album by mutableStateOf<AlbumState?>(null)
     val listState = LazyListState()
     val gridState = LazyGridState()
     val staggeredState = LazyStaggeredGridState()
@@ -38,12 +44,20 @@ class BoardTab(val board: Board) {
 }
 
 /** One open thread, with its own place in the list. */
-class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceEntity? = null) {
+class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceEntity?, hides: Hides) {
     var title by mutableStateOf(title)
     var posts by mutableStateOf(Loadable<Post>())
         private set
     var replies by mutableStateOf<Map<Long, List<Long>>>(emptyMap())
         private set
+    /** Posts to fold away (true) or leave out (false). */
+    val hidden by derivedStateOf { hiddenPosts(number, replies, hides.of(board.code, number)) }
+
+    /** A post that is about to be hidden (true) or removed (false), until the question about its replies is answered. */
+    var hideQuestion by mutableStateOf<Pair<Long, Boolean>?>(null)
+
+    /** Shown instead of the thread while it is not null. */
+    var album by mutableStateOf<AlbumState?>(null)
     var job: Job? = null
     val listState = LazyListState()
 
