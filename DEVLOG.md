@@ -16,3 +16,8 @@
 - At the user's request: menu and title bars merged into the top bar, back button to the board list, visible and remembered divider, thumbnails 75% larger (adjustable), shorter swipe, neighbouring files kept loaded, thread follows the viewer.
 - Automatic refresh with KurobaEx's waiting times (20 s to 5 min, longer for huge threads), asking the site only for changes; unseen marks; reading place kept for 60 days; thread search and menu. Checked with a small local server whose thread changes.
 - Bookmarks with watching, groups, own posts, notifications and tray. Watching is on by default (off in KurobaEx to save battery). Only one copy of the app can run on a data folder. The screenshots showed an open tab wiping its bookmark's new counts, and the open thread was not watched while minimized; both fixed and now part of the build check.
+
+## 28 December 2026
+- User tested bookmarks: all fine.
+- Added the board archive, hidden and removed threads and posts, and albums. Reply chains are worked out each time from the post that was hidden; KurobaEx stores every reply of the chain.
+- At the user's request, lists can be dragged with the mouse as on Android (`DragScroll.kt`). In threads, a sideways drag or holding still first selects text instead. Can be turned off in Settings.

@@ -28,6 +28,9 @@ private val START_DISTANCE = 6.dp
 /** Over text a drag is recognised sooner, before the text starts being selected. */
 private val START_DISTANCE_TEXT = 4.dp
 private const val HOLD_MS = 350L
+
+/** Held still for longer than this before the release: the list stays where it is. */
+private const val STILL_MS = 80L
 private val LEAST_SPEED = 60.dp
 
 private class Fling(var job: Job? = null)
@@ -61,22 +64,25 @@ fun Modifier.dragToScroll(state: ScrollableState, horizontal: Boolean = false, o
             val speed = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
             val distance = (if (overText) START_DISTANCE_TEXT else START_DISTANCE).toPx()
             var last = down.position
+            var lastMove = down.uptimeMillis
             var startedAt: Long? = null
             var dragging = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                speed.addPosition(change.uptimeMillis, change.position)
                 if (!change.pressed || !event.buttons.isPrimaryPressed) {
                     if (dragging) {
                         change.consume()
                         val velocity = speed.calculateVelocity().let { if (horizontal) it.x else it.y }
-                        if (abs(velocity) > LEAST_SPEED.toPx()) {
+                        // The release itself has no speed, so it is not counted, only how long ago the last move was.
+                        if (change.uptimeMillis - lastMove < STILL_MS && abs(velocity) > LEAST_SPEED.toPx()) {
                             fling.job = scope.launch { state.scroll { with(behavior) { performFling(-velocity) } } }
                         }
                     }
                     break
                 }
+                speed.addPosition(change.uptimeMillis, change.position)
+                if (change.position != change.previousPosition) lastMove = change.uptimeMillis
                 if (!dragging) {
                     val moved = change.position - down.position
                     if (startedAt == null && moved.getDistance() > 1f) startedAt = change.uptimeMillis

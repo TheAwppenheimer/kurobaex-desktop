@@ -7,11 +7,13 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Dark and light built-in themes | 2: main colors only, not yet tried by a person |
 | 4chan board list, catalog (list, grid, staggered), thread, thumbnails | 2: reading works, with automatic refresh, unseen marks, deleted posts kept, reading place remembered |
 | Thread tabs, reopened at start; reply counts, quote popups, clickable links, spoilers | 2: not yet tried by a person |
-| Search in a thread, thread menu | 2: marks and steps through results; no filter mode, archive, download or hidden posts |
+| Search in a thread, thread menu | 2: marks and steps through results; no filter mode, third-party archives or download |
 | Theme editor, gallery, holiday themes | 3 |
 | Proxies | 2: one global proxy, no login, not yet tried by a person |
 | Tablet layout: catalog and thread side by side, draggable remembered divider, zoom, own title bar, thumbnail size | 2: follows the original's split mode; not yet tried by a person |
-| Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 2: no album, board archive or hidden threads |
+| Board tabs, catalog search, sorting (all 7 orders), open by identifier, open media by url | 2: 4chan only |
+| Hidden and removed threads and posts, whole reply chains, list to restore them | 1 |
+| Drag with the mouse to scroll, with glide (as on a touch screen) | 1 |
 | Navigation history panel: grid or list, search, pin, select, delete, options | 1 |
 | DNS-over-HTTPS, custom user agent | 3 |
 | Sites: 4chan (partly, row above), Dvach, 8kun, Lainchan, Sushichan, Wired-7, 370chan, Leftypol, Diochan, Endchan, Kohlchan, Krautchan, 8chan.moe | 3 |
@@ -21,11 +23,13 @@ Status: 1 implemented, 2 partial, 3 not yet, 4 not applicable. "Implemented" req
 | Thread view, reply chains, quote popups, scrollbar post map | 3 |
 | Tabs, history, pinning, auto refresh, unseen marks, scroll memory | 3 |
 | Prefetching; YouTube, SoundCloud, Streamable titles and durations | 3 |
-| Search (thread, catalog, global), composite catalogs, board archive, open by link | 3 |
+| Search (thread, catalog, global), composite catalogs | 3 |
+| Board archive (4chan) | 2: not yet tried on the real site |
 | Bookmarks: watching, groups with automatic grouping, my posts, notifications | 2: no notification sounds, no dragging to reorder (Move up / Move down instead), 4chan only |
-| Filters, filter watcher, hidden/removed/saved posts, last-page warnings | 3 |
+| Filters, filter watcher | 3 |
 | Media viewer, mpv | 2: controls over the video, drag to the next file with neighbours kept ready, the thread follows along, go to post, replies, reload, download, preloading, options menu; no sound posts, gestures settings or button order; the phone notch, headset and "use mpv" options do not apply on Windows |
-| Albums, sound posts (play and create) | 3 |
+| Albums of catalogs and threads, with selection and download | 1 |
+| Sound posts (play and create) | 3 |
 | Browser window for security checks | 2: tested with a test page only, not a real Cloudflare check |
 | Download queue, retry, duplicates; thread downloader and export (HTML, JSON, media) | 3 |
 | Cache limits, image search, Third Eye | 3 |

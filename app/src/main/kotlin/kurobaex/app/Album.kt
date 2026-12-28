@@ -95,7 +95,7 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
             }
         }
     } else {
-        PaneBar(theme, title, "${files.size} files", onBack = onClose) {
+        PaneBar(theme, title, if (files.size == 1) "1 file" else "${files.size} files", onBack = onClose) {
             IconAction("download", "Choose files to download", tint) {
                 state.selected = files.mapNotNull { it.post }.filter { state.saving[it] == null }.toSet()
             }

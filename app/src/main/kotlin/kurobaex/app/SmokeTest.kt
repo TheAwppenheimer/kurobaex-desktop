@@ -395,6 +395,8 @@ private suspend fun checkListsAndAlbums(
     println("Smoke: the thread was dragged to $released and came to rest at ${offset()}")
     if (screenshots) screenshot("dragged")
     check(released != (0 to 0)) { "The thread was not dragged" }
+    // Posts are of very different heights, so the glide is measured in posts.
+    check(offset().first > released.first) { "The thread did not glide on" }
     val rested = offset()
     dragMouse(part(0.75, 0.3), part(0.75, 0.9))
     until("the thread to be dragged back") { offset().first < rested.first }

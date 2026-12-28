@@ -26,5 +26,6 @@
 - [x] Tabs, quote popups, links, three catalog layouts (4chan)
 - [x] Layout after the original's tablet mode; board tabs, history panel, catalog menu, sorting and search
 - [x] Auto refresh, unseen marks, thread search and menu
-- [ ] Board archive, hidden threads, catalog album
+- [x] Bookmarks with watching, groups and notifications
+- [x] Board archive, hidden threads and posts, albums, drag to scroll
 - [ ] Then one site per engine family, then the rest
