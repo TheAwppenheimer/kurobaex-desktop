@@ -15,8 +15,8 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 
-/** Thrown when a site wants the person to pass a check in a real browser. */
-class BrowserCheckNeeded(val url: String) : IOException("This site asks for a browser check.")
+/** Thrown when a site wants the person to pass a check in a real browser. Not [certain] when it only sent a web page instead of data. */
+class BrowserCheckNeeded(val url: String, val certain: Boolean = true) : IOException("This site asks for a browser check.")
 
 /** Cookies from the browser window. Kept in memory only, and gone when the app closes. */
 class SiteSession : CookieJar, Interceptor {
@@ -62,8 +62,11 @@ class SiteSession : CookieJar, Interceptor {
     }
 }
 
-/** Cloudflare marks its check pages with this header. */
-fun Response.needsBrowserCheck() = header("cf-mitigated") == "challenge"
+/** Cloudflare marks its check pages with a header. POWBlock, used by 8chan.moe, only names itself in the page. */
+fun Response.needsBrowserCheck(): Boolean {
+    if (header("cf-mitigated") == "challenge") return true
+    return header("Content-Type").orEmpty().startsWith("text/html") && "POWBlock" in peekBody(20_000).string()
+}
 
 /**
  * Opens the browser window and waits for the person.

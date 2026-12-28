@@ -24,6 +24,9 @@ abstract class ChanSite(val name: String, val defaultAddress: String, private va
     /** Sites the person has not turned on are left alone: links to them open in a web browser. */
     var active = false
 
+    /** Another name people know the site by. */
+    open val nickname: String? get() = null
+
     val host get() = address.substringAfter("://")
 
     /** Null when the board list is built in. */

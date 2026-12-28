@@ -531,6 +531,12 @@ private suspend fun checkOtherSites(browser: Browser, before: ThreadTab, root: S
     delay(1_000)
     if (screenshots) screenshot("othersite")
 
+    // A site's own check page has to be told apart from data and from a missing page.
+    pages["/lynx/res/100.json"] = "<html><title>Checking your browser</title></html>"
+    browser.reloadThread(thread)
+    until("the check page to be noticed") { thread.posts.checkUrl != null }
+    check(thread.posts.items.size == 2) { "The check page wiped the thread" }
+
     pages.remove("/boards.js")
     pages["/"] = """<div class="boardlist"><a href="/vi/index.html" title="Another made-up board">vi</a></div>"""
     pages["/vi/catalog.json"] = """[{"page":1,"threads":[{"no":7,"sub":"Seven","com":"text","time":1700000000}]}]"""

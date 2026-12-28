@@ -181,7 +181,7 @@ fun SitesDialog(theme: KurobaTheme, browser: Browser, onClose: () -> Unit) {
                         ) {
                             Checkbox(site.active, onCheckedChange = null)
                             Column(Modifier.weight(1f)) {
-                                Text(site.name)
+                                Text(site.name + site.nickname?.let { " ($it)" }.orEmpty())
                                 Text(site.host, color = Color(theme.textHint), fontSize = 12.sp)
                             }
                             if (sites.isCustom(site)) TextButton(onClick = { sites.remove(site) }) { Text("Remove") }

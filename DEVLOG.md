@@ -21,3 +21,4 @@
 - User tested bookmarks: all fine.
 - Added the board archive, hidden and removed threads and posts, and albums. Reply chains are worked out each time from the post that was hidden; KurobaEx stores every reply of the chain.
 - At the user's request, lists can be dragged with the mouse as on Android (`DragScroll.kt`). In threads, a sideways drag or holding still first selects text instead. Can be turned off in Settings.
+- Other sites. KurobaEx has a list of sites with switches and an address per site; the user asked to type the site, so there is a box that takes a name, an address or a link. Unknown addresses are tried as LynxChan and vichan. Catalogs of LynxChan come page by page, as in KurobaEx.

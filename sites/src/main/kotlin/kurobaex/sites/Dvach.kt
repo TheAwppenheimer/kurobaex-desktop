@@ -7,6 +7,8 @@ import java.io.IOException
 import java.io.Reader
 
 object Dvach : ChanSite("2ch.hk", "https://2ch.life", listOf("2ch.hk", "2ch.su", "2ch.pm")) {
+    override val nickname get() = "Dvach"
+
     override fun boardsUrl(page: Int) = "$address/api/mobile/v2/boards"
     override fun catalogUrl(board: String, page: Int) = "$address/$board/catalog.json"
     override fun threadUrl(board: String, thread: Long) = "$address/$board/res/$thread.json"

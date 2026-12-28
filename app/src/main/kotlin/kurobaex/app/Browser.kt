@@ -181,7 +181,7 @@ class Browser(
                 body.mark(64)
                 val start = CharArray(32).let { String(it, 0, body.read(it).coerceAtLeast(0)) }.trimStart('\uFEFF', ' ', '\r', '\n')
                 body.reset()
-                if (!isPage && start.startsWith("<")) throw BrowserCheckNeeded(url)
+                if (!isPage && start.startsWith("<")) throw BrowserCheckNeeded(url, certain = false)
                 try {
                     read(body)
                 } catch (wrong: JsonParseException) {
@@ -280,7 +280,7 @@ class Browser(
         val clean = text.trim()
         val wanted = clean.lowercase()
         val address = webAddress(clean)
-        val known = Sites.all.firstOrNull { it.name.lowercase() == wanted }
+        val known = Sites.all.firstOrNull { it.name.lowercase() == wanted || it.nickname?.lowercase() == wanted }
             ?: address?.let { Sites.byHost(it.host) }?.takeIf { '.' in clean && (address.port == 443 || address.port == 80) }
             ?: Sites.all.filter { it.name.lowercase().startsWith(wanted) }.singleOrNull()
         if (known != null) {
@@ -297,7 +297,14 @@ class Browser(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: BrowserCheckNeeded) {
-            return "This site asks for a browser check before it can be added."
+            // Tried again only after the person has passed the check.
+            return try {
+                if (browserCheck(error.url, "cf_clearance") != null) addSite(text) else "The browser check was closed before it was done."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                "The site asks for a browser check, but the browser window failed: ${failure.message}"
+            }
         } catch (error: Exception) {
             return "The site did not answer: ${error.message}"
         }
@@ -309,6 +316,7 @@ class Browser(
             api(url, isPage, read)
         } catch (error: IOException) {
             // No answer at all is a different problem, which the person should hear about.
+            if (error is BrowserCheckNeeded && error.certain) throw error
             if (error is UnknownHostException || error is ConnectException || error is SSLException) throw error
             null
         }

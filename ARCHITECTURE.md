@@ -21,3 +21,6 @@ Window: `TitleBar.kt` removes only the bar Windows draws and keeps the window a 
 Data: settings and navigation history and reading places are in one Room database, version 3. `DatabaseTest` checks the update from version 1.
 
 Browser checks: `browser-helper` is a small C# program using WebView2, the Edge engine in Windows. It runs only when needed and passes that site's cookies and browser name back over a private pipe. The app keeps them in memory only; WebView2 keeps its own profile in `browser-profile` inside the data folder.
+
+## Sites
+Every site is a `ChanSite` in the `sites` module: addresses and readers for one family (`Chan4`, `Dvach`, `Lynxchan`, `Vichan`). `Sites` holds the built-in ones and those the person added. A board is stored under a key: only the code for 4chan (`g`), site and code for others (`Endchan/ausneets`), so data from before other sites were added stays valid. Comments of all sites go through one reader, `commentSpans`; links become `ThreadLink` or `BoardLink` only for sites that are turned on.
