@@ -234,7 +234,7 @@ private fun BookmarksMenu(browser: Browser, tint: Color, onAsk: (Pair<String, ()
             Entry("Clear all bookmarks") {
                 onAsk("Are you sure you want to clear ALL bookmarks?" to { browser.deleteBookmarks(bookmarks.all) })
             }
-            MissingItem("Restart filter watcher", "needs filters")
+            Entry("Restart filter watcher") { browser.restartFilterWatcher() }
         }
         DropdownMenu(sorting, { sorting = false }) {
             BookmarkOrder.entries.forEach { order ->

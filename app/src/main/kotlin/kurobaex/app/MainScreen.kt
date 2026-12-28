@@ -1,5 +1,7 @@
 package kurobaex.app
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.DarkDefaultContextMenuRepresentation
 import androidx.compose.foundation.LightDefaultContextMenuRepresentation
 import androidx.compose.foundation.LocalContextMenuRepresentation
@@ -60,8 +62,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kurobaex.core.KurobaTheme
-import kurobaex.core.ProxyConfig
-import kurobaex.core.ProxyType
 import kurobaex.sites.readableSize
 
 enum class Section(val title: String, val icon: String) {
@@ -99,13 +99,11 @@ fun MainScreen(
     drawerOpen: Boolean,
     window: WindowActions?,
     minimized: Boolean,
-    proxy: ProxyConfig?,
     browser: Browser,
     onSection: (Section) -> Unit,
     onDrawer: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     themes: ThemeStore,
-    onProxy: (ProxyConfig?) -> Unit,
 ) {
     KurobaMaterial(theme) {
         CompositionLocalProvider(LocalDragToScroll provides browser.options.dragToScroll.on) { Surface(Modifier.fillMaxSize()) {
@@ -115,7 +113,7 @@ fun MainScreen(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (section) {
                         Section.SETTINGS ->
-                            SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
+                            SettingsPane(theme, browser, { onSection(Section.BROWSE) }, onToggleTheme)
                         else -> SplitPanes(theme, section, browser, catalogView, !minimized, { onSection(Section.BROWSE) }, onCatalogView)
                     }
                     ArchiveDialogs(theme, browser)
@@ -195,16 +193,12 @@ private fun SplitPanes(
 @Composable
 private fun SettingsPane(
     theme: KurobaTheme,
-    proxy: ProxyConfig?,
     browser: Browser,
     onBack: () -> Unit,
     onToggleTheme: () -> Unit,
-    onProxy: (ProxyConfig?) -> Unit,
 ) {
-    var type by remember { mutableStateOf(proxy?.type ?: ProxyType.HTTP) }
-    var host by remember { mutableStateOf(proxy?.host ?: "") }
-    var port by remember { mutableStateOf(proxy?.port?.toString() ?: "") }
     var status by remember { mutableStateOf("") }
+    var aboutStatus by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -323,40 +317,16 @@ private fun SettingsPane(
             )
         }
 
-        Text("Proxy (one for all sites; per-site proxies are not built yet)", color = Color(theme.accent))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ProxyType.entries.forEach { option ->
-                RadioButton(selected = type == option, onClick = { type = option })
-                Text(option.name, Modifier.padding(end = 12.dp))
-            }
-        }
-        OutlinedTextField(host, { host = it }, label = { Text("Proxy address") }, singleLine = true)
-        OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val parsed = ProxyConfig.create(type, host, port)
-                if (parsed == null) {
-                    status = "Enter an address and a port from 1 to 65535."
-                } else {
-                    onProxy(parsed)
-                    status = "Proxy saved."
-                }
-            }) { Text("Save proxy") }
-            Button(onClick = {
-                onProxy(null)
-                host = ""
-                port = ""
-                status = "Proxy removed."
-            }) { Text("Remove proxy") }
-        }
-
-        Text("Connection test (uses the saved proxy)", color = Color(theme.accent))
+        Text("Network", color = Color(theme.accent))
+        Button(onClick = { browser.about = AboutPage.PROXIES }) { Text("Proxies (${browser.proxies.all.count { it.enabled }} in use)") }
+        OptionItem("Use DNS-over-HTTPS (Cloudflare)", browser.options.secureDns)
+        OutlinedTextField(browser.options.userAgent.value, { browser.options.userAgent.value = it }, Modifier.width(560.dp), label = { Text("User agent (empty: the app's own)") }, singleLine = true)
         Button(enabled = !testing, onClick = {
             testing = true
             status = "Connecting to 4chan..."
             scope.launch {
                 status = try {
-                    "Connected. 4chan reports ${countFourChanBoards(proxy)} boards."
+                    "Connected. 4chan reports ${countFourChanBoards(browser.client())} boards."
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -366,7 +336,7 @@ private fun SettingsPane(
             }
         }) { Text("Test connection") }
 
-        Text("Browser window for security checks (trial)", color = Color(theme.accent))
+        Text("Browser window for security checks", color = Color(theme.accent))
         Button(enabled = !testing, onClick = {
             testing = true
             status = "Waiting for the browser window. Click Done in it when the page has loaded."
@@ -385,8 +355,39 @@ private fun SettingsPane(
             }
         }) { Text("Try the browser window") }
 
-        Box(Modifier.height(8.dp))
         Text(status)
+
+        Text("Backup", color = Color(theme.accent))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun backup(media: Boolean) {
+                val target = saveFile("Where should the backup go?", "kurobaex-backup.zip") ?: return
+                aboutStatus = "Writing the backup..."
+                scope.launch {
+                    aboutStatus = withContext(Dispatchers.IO) { runCatching { writeBackup(browser.dataFolder, target, media) } }
+                        .fold({ "The backup is in ${target.path}" }, { "The backup failed: ${it.message}" })
+                }
+            }
+            Button(onClick = { backup(media = false) }) { Text("Export") }
+            Button(onClick = { backup(media = true) }) { Text("Export with saved threads' media") }
+            Button(onClick = {
+                val source = openFile("Choose a backup") ?: return@Button
+                scope.launch {
+                    aboutStatus = withContext(Dispatchers.IO) { prepareRestore(browser.dataFolder, source) }
+                        ?: "The backup is ready. Close the app completely and start it again to use it. What you have now is kept in the folder \"before-restore\"."
+                }
+            }) { Text("Import") }
+        }
+        Text("Sign-ins stay out of reach on another computer, because Windows encrypts them for you.", color = Color(theme.textHint), fontSize = 13.sp)
+
+        Text("About KurobaEx Desktop $appVersion", color = Color(theme.accent))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(AboutPage.NEWS, AboutPage.LOG, AboutPage.LICENCES).forEach { page -> Button(onClick = { browser.about = page }) { Text(page.title) } }
+            Button(onClick = {
+                aboutStatus = "Asking GitHub..."
+                scope.launch { aboutStatus = checkForUpdate(browser.client(), browser::openWebsite) }
+            }) { Text("Check for updates") }
+        }
+        Text(aboutStatus)
     }
 }
 

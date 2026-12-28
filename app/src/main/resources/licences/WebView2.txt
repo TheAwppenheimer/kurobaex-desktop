@@ -1,0 +1,1 @@
+Microsoft WebView2 SDK, used for the browser window. Its licence follows.

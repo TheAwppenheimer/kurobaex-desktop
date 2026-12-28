@@ -35,7 +35,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kurobaex.core.ProxyConfig
 import kurobaex.core.Themes
 import java.awt.GraphicsEnvironment
 import java.io.File
@@ -86,6 +85,7 @@ fun main(args: Array<String>) {
     }
     showRequest.delete()
     val log = setUpLogging(directory)
+    runCatching { if (!smokeTest) restoreIfAsked(directory) }.onFailure { log.severe("The backup could not be restored: ${it.stackTraceToString()}") }
     val database = AppDatabase.open(File(directory, "kurobaex.db"))
     val dao = database.settings()
     // The build check starts clean, without what an earlier run saved.
@@ -102,12 +102,10 @@ fun main(args: Array<String>) {
     val downloads = database.downloads()
     val store = if (smokeTest) DownloadStore(downloads, emptyList(), emptyList())
     else runBlocking { DownloadStore(downloads, downloads.files(), downloads.threads()) }
-    val savedProxy = ProxyConfig.deserialize(saved["proxy"])
     val savedView = saved["catalog-view"]
     log.info("Started")
 
     application {
-        var proxy by remember { mutableStateOf(savedProxy) }
         var section by remember { mutableStateOf(Section.BROWSE) }
         var drawerOpen by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
@@ -129,10 +127,12 @@ fun main(args: Array<String>) {
             val history = History(database.history(), scope, options, savedHistory)
             val places = Places(database.places(), scope, savedPlaces)
             val bookmarks = Bookmarks(database.bookmarks(), scope, options, savedBookmarks, savedGroups, savedPosts)
-            Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), store, ::save) { proxy }.also {
+            Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), store, ::save).also {
                 it.showBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
+                if (!smokeTest && saved.isNotEmpty() && saved["last-version"] != appVersion) it.about = AboutPage.NEWS
+                save("last-version", appVersion)
             }
         }
 
@@ -277,19 +277,11 @@ fun main(args: Array<String>) {
                     drawerOpen = drawerOpen,
                     window = actions,
                     minimized = windowState.isMinimized,
-                    proxy = proxy,
                     browser = browser,
                     onSection = { section = it },
                     onDrawer = { drawerOpen = it },
                     onToggleTheme = ::toggleTheme,
                     themes = themes,
-                    onProxy = { newProxy ->
-                        proxy = newProxy
-                        scope.launch {
-                            if (newProxy == null) dao.remove("proxy")
-                            else dao.put(SettingEntity("proxy", newProxy.serialize()))
-                        }
-                    },
                 )
             }
 

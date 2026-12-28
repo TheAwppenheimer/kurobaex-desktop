@@ -16,6 +16,7 @@ dependencies {
     implementation(compose.material)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.2")
     implementation("net.java.dev.jna:jna:5.17.0")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("androidx.room:room-runtime:2.8.4")
@@ -33,7 +34,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "KurobaEx Desktop"
-            packageVersion = "0.13.0"
+            packageVersion = "0.14.0"
             description = "Unofficial Windows port of KurobaEx (GPLv3)"
             includeAllModules = true
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))

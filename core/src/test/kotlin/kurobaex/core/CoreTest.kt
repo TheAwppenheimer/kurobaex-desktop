@@ -22,7 +22,10 @@ class CoreTest {
     @Test
     fun proxyRoundTrip() {
         val proxy = ProxyConfig.create(ProxyType.SOCKS, " 127.0.0.1 ", "9050")!!
-        assertEquals(proxy, ProxyConfig.deserialize(proxy.serialize()))
+        assertEquals(proxy, ProxyConfig.deserialize("SOCKS 127.0.0.1 9050"))
+        assertEquals(true, proxy.serves(null))
+        assertEquals(false, proxy.copy(sites = setOf("4chan")).serves("8kun"))
+        assertEquals(false, proxy.copy(enabled = false).serves("4chan"))
     }
 
     @Test
@@ -91,5 +94,13 @@ class CoreTest {
         assertEquals("123.png", plain.fileName("", "https://x/g/123.png", "png"))
         val there = setOf(File("root/a.png"), File("root/a_(1).png"))
         assertEquals(File("root/a_(2).png"), freeFile(File("root"), "a.png") { it in there })
+    }
+
+    @Test
+    fun versions() {
+        assertEquals(true, isNewerVersion("v0.14.0", "0.13.9"))
+        assertEquals(true, isNewerVersion("1.2.10", "1.2.9"))
+        assertEquals(false, isNewerVersion("1.2", "1.2.0"))
+        assertEquals(false, isNewerVersion("0.9.0", "0.10.0"))
     }
 }

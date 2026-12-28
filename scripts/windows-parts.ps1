@@ -14,4 +14,11 @@ if (-not (Test-Path "$target/libmpv-2.dll")) { throw "libmpv-2.dll was not in th
 
 dotnet build browser-helper/browser-helper.csproj -c Release -o "$target/browser"
 if ($LASTEXITCODE -ne 0) { throw "The browser window did not build" }
+# The licence of the WebView2 SDK travels with the program.
+New-Item -ItemType Directory -Force "$target/licences" | Out-Null
+$packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$env:USERPROFILE/.nuget/packages" }
+$licence = Get-ChildItem -Recurse "$packages/microsoft.web.webview2" -Filter "LICENSE*" | Select-Object -First 1
+if (-not $licence) { throw "The WebView2 licence was not found" }
+Copy-Item $licence.FullName "$target/licences/WebView2.txt"
+Get-Content "$target/licences/WebView2.txt" -TotalCount 12
 Get-ChildItem -Recurse $target | Select-Object FullName, Length | Format-Table -AutoSize

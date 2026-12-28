@@ -87,6 +87,9 @@ class Options(val saved: Map<String, String>, val save: (String, String) -> Unit
     val stayInTray = option("stay-in-tray", false)
     val backgroundMinutes = Amount("background-minutes", 5, 1..60, this)
 
+    val secureDns = option("dns-over-https", false)
+    val userAgent = Words("user-agent", "", this)
+
     val defaultName = Words("post-default-name", "", this)
     val bookmarkOwn = option("post-bookmark-thread", true)
 

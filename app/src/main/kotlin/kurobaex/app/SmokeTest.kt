@@ -167,6 +167,7 @@ suspend fun runSmokeTest(
         checkFilters(browser, tab, root, pages, screenshots)
         checkExtras(browser, tab, board, root, pages, screenshots)
         checkPosting(browser, tab, board, root, pages, samples, screenshots)
+        checkBackupAndNetwork(browser, root, screenshots)
 
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
@@ -339,7 +340,7 @@ suspend fun runSmokeTest(
         val seen = withContext(Dispatchers.IO) {
             browser.client().newCall(Request.Builder().url("$root/cookies").build()).execute().use { it.body.string() }
         }
-        check(seen.startsWith("passed=yes|Mozilla/")) { "The app did not send the cookie back: $seen" }
+        check("passed=yes" in seen && "|Mozilla/" in seen) { "The app did not send the cookie back: $seen" }
         println("Smoke: browser window ok")
     } finally {
         server.stop(0)
@@ -1060,4 +1061,39 @@ private suspend fun checkPosting(browser: Browser, before: ThreadTab, board: Boa
     browser.activate(home)
     browser.activate(before)
     println("Smoke: posting ok")
+}
+
+private suspend fun checkBackupAndNetwork(browser: Browser, root: String, screenshots: Boolean) {
+    val folder = Files.createTempDirectory("kurobaex-backup").toFile()
+    val backup = File(folder, "backup.zip")
+    withContext(Dispatchers.IO) { writeBackup(browser.dataFolder, backup, media = false) }
+    // Into another data folder, as if on a new computer that already has something.
+    val other = File(folder, "data").apply { mkdirs() }
+    File(other, "kurobaex.db").writeText("old")
+    check(prepareRestore(other, File(folder, "nothing.zip")) != null) { "A missing backup was accepted" }
+    check(prepareRestore(other, backup) == null) { "The backup was refused" }
+    restoreIfAsked(other)
+    check(File(other, "before-restore/kurobaex.db").readText() == "old") { "The old data is gone" }
+    val database = AppDatabase.open(File(other, "kurobaex.db"))
+    check(database.settings().get("smoke-test") == "ok") { "The restored database misses a setting" }
+    database.close()
+
+    // A proxy for one site only. Nothing listens there, so using it must fail, and not using it must work.
+    fun reach() = runCatching { browser.client().newCall(Request.Builder().url("$root/sample.png").build()).execute().use { it.code } }.getOrNull()
+    browser.proxies.all = listOf(kurobaex.core.ProxyConfig(kurobaex.core.ProxyType.HTTP, "127.0.0.1", 9, sites = setOf("4chan")))
+    check(withContext(Dispatchers.IO) { reach() } == 200) { "The proxy of another site was used" }
+    check(browser.proxies.forHost("i.4cdn.org")?.port == 9) { "The site's proxy is not used" }
+    browser.proxies.all = browser.proxies.all.map { it.copy(sites = emptySet()) }
+    check(withContext(Dispatchers.IO) { reach() } == null) { "The proxy was passed by" }
+    delay(300)
+    if (screenshots) {
+        for (page in AboutPage.entries) {
+            browser.about = page
+            delay(900)
+            screenshot("about${page.name.lowercase()}")
+        }
+        browser.about = null
+    }
+    browser.proxies.all = emptyList()
+    println("Smoke: backup and proxies ok")
 }

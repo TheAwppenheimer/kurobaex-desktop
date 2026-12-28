@@ -28,7 +28,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kurobaex.core.Duplicates
 import kurobaex.core.SaveOptions
-import kurobaex.core.ProxyConfig
 import kurobaex.core.refreshWait
 import kurobaex.core.safeFileName
 import kurobaex.sites.Board
@@ -97,7 +96,7 @@ class DownloadStore(val dao: DownloadDao, val files: List<DownloadEntity>, val t
 
 class Browser(
     private val scope: CoroutineScope,
-    private val dataFolder: File,
+    val dataFolder: File,
     val options: Options,
     val history: History,
     val places: Places,
@@ -105,7 +104,6 @@ class Browser(
     val hides: Hides,
     store: DownloadStore,
     private val save: (String, String) -> Unit,
-    private val proxy: () -> ProxyConfig?,
 ) {
     private val secrets = Secrets(options)
     val session = SiteSession().apply {
@@ -159,8 +157,11 @@ class Browser(
 
     private val boardJobs = HashMap<String, Job>()
 
-    private var clientProxy: ProxyConfig? = null
-    private var client = httpClient(null, session)
+    val proxies = Proxies(options, secrets)
+
+    /** What the present connections were made for. The proxies are asked anew for every connection. */
+    private var clientFor: Any? = null
+    private var client = httpClient(proxies, options, session)
 
     private class Turn {
         val mutex = Mutex()
@@ -175,10 +176,10 @@ class Browser(
             size > MAX_CACHED_THUMBNAILS
     }
 
-    fun client() = proxy().let { wanted ->
-        if (wanted != clientProxy) {
-            clientProxy = wanted
-            client = httpClient(wanted, session)
+    fun client() = listOf(proxies.all, options.userAgent.value, options.secureDns.on).let { wanted ->
+        if (wanted != clientFor) {
+            clientFor = wanted
+            client = httpClient(proxies, options, session)
         }
         client
     }
@@ -772,6 +773,13 @@ class Browser(
         }
     }
 
+    /** Looks at the catalogs right away. */
+    fun restartFilterWatcher() {
+        lastFilterRound = 0
+        if (!options.watchFilters.on) notice = Notice("The filter watcher is turned off in Settings.")
+        else if (filters.set().watched.isEmpty()) notice = Notice("There are no watch filters.")
+    }
+
     suspend fun checkWatchFilters() {
         val told = mutableListOf<BookmarkEntity>()
         for (key in filters.set().watched) {
@@ -1037,7 +1045,7 @@ class Browser(
      * The file host gets no cookies.
      */
     suspend fun soundFile(url: String, onShare: (Float) -> Unit): File {
-        val http = httpClient(proxy())
+        val http = httpClient(proxies, options)
         return runInterruptible(Dispatchers.IO) { media.getSound(http, soundAddress(url), onShare) }
     }
 
@@ -1077,6 +1085,7 @@ class Browser(
 
     /** The form for a new thread is open on this board. */
     var signIn by mutableStateOf(false)
+    var about by mutableStateOf<AboutPage?>(null)
 
     fun canPost(board: Board) = board.chan.posting != null
 
@@ -1130,6 +1139,7 @@ class Browser(
 
     /** Esc: closes the newest download dialog. Null when none is open. */
     fun closeDownloadDialog(): Boolean = when {
+        about != null -> true.also { about = null }
         signIn -> true.also { signIn = false }
         showCombined || showThirdEye || showThemes -> true.also {
             showCombined = false
@@ -1152,7 +1162,7 @@ class Browser(
     }
     var showThirdEye by mutableStateOf(false)
     var showThemes by mutableStateOf(false)
-    val downloadDialogOpen get() = signIn || showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
+    val downloadDialogOpen get() = about != null || signIn || showCombined || showThirdEye || showThemes || showFilters || imageSearch != null || gestureSettings || buttonSettings || saveDialog != null || downloads.resolving || threadToSave != null
 
     val downloads = Downloads(store.dao, scope, store.files) { url, target, onBytes ->
         val http = client()
@@ -1235,7 +1245,7 @@ class Browser(
     var checkMessage by mutableStateOf<String?>(null)
 
     suspend fun browserCheck(url: String, waitForCookie: String?): Int? =
-        runBrowserCheck(url, waitForCookie, proxy(), File(dataFolder, "browser-profile"), session)
+        runBrowserCheck(url, waitForCookie, url.toHttpUrlOrNull()?.let { proxies.forHost(it.host) }, File(dataFolder, "browser-profile"), session)
 
     suspend fun thumbnail(url: String): ImageBitmap? {
         thumbnails[url]?.let { return it }

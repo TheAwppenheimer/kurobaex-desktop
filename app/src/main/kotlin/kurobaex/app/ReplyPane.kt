@@ -135,6 +135,8 @@ fun ReplyPane(theme: KurobaTheme, browser: Browser, form: ReplyForm) {
             override fun onDrop(event: DragAndDropEvent) = take(event.awtTransferable)
         }
     }
+    val scroll = rememberScrollState()
+    LaunchedEffect(form.challenge) { if (form.challenge != null) scroll.scrollTo(0) }
     LaunchedEffect(form, form.comment.text, form.name, form.options, form.subject) {
         delay(700) // Waits for a pause in typing.
         posting.saveDraft(form)
@@ -142,7 +144,7 @@ fun ReplyPane(theme: KurobaTheme, browser: Browser, form: ReplyForm) {
 
     Column(
         Modifier.fillMaxWidth().heightIn(max = 460.dp).background(Color(theme.backSecondary))
-            .dragAndDropTarget({ true }, drop).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
+            .dragAndDropTarget({ true }, drop).verticalScroll(scroll).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -152,6 +154,8 @@ fun ReplyPane(theme: KurobaTheme, browser: Browser, form: ReplyForm) {
             if (posting.signedIn(form.board)) Text("signed in", color = Color(theme.textHint), fontSize = 12.sp)
             IconAction("clear", "Close. What you wrote is kept", tint) { form.open = false }
         }
+        // On top, because it needs an answer now.
+        form.challenge?.let { ChallengeBox(theme, browser, form, it) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(form.name, { form.name = it }, Modifier.weight(1f), label = { Text("Name") }, singleLine = true)
             OutlinedTextField(form.options, { form.options = it }, Modifier.weight(1f), label = { Text("Options (sage)") }, singleLine = true)
@@ -234,7 +238,6 @@ fun ReplyPane(theme: KurobaTheme, browser: Browser, form: ReplyForm) {
         }
         form.waitUntil?.let { Text("The site asks to wait. Sent by itself in ${secondsUntil(it)} s.", color = Color(theme.textSecondary)) }
         form.message?.let { Text(it, Modifier.fillMaxWidth().clickable { form.message = null }.padding(4.dp), color = Color(theme.error), fontSize = 14.sp) }
-        form.challenge?.let { ChallengeBox(theme, browser, form, it) }
     }
 
     asking?.let { address ->

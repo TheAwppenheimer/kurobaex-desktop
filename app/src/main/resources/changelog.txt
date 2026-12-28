@@ -1,0 +1,13 @@
+0.14.0
+- Sound posts: turn them on in the viewer's menu or in Settings
+- Image search, gestures, order of buttons and automatic paging in the viewer; right-click a file for more
+- Filters that hide, remove or colour posts, and watch filters that bookmark new threads
+- Themes: edit, import, export, and KurobaEx's theme gallery
+- Combined catalogs, titles of YouTube, SoundCloud and Streamable links, Third Eye, reply chains, marks beside the scrollbar
+- Writing: replies and new threads, files, captchas, deleting own posts, 4chan Pass and 2ch passcode
+- Several proxies, each for chosen sites and with a login; DNS-over-HTTPS; own user agent
+- Backup and restore, log viewer, licences, check for updates
+
+0.13.0
+- Download list with retries and a choice for files that are already there
+- Whole threads kept on this computer, with export

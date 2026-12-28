@@ -30,7 +30,7 @@ private const val NEVER_ASK = 1 // CRYPTPROTECT_UI_FORBIDDEN
  * to anyone who copies the data folder. That also means they do not move to another computer.
  */
 class Secrets(private val options: Options) {
-    private class Content(val cookies: List<String> = emptyList(), val passwords: Map<String, String> = emptyMap())
+    private class Content(val cookies: List<String> = emptyList(), val passwords: Map<String, String> = emptyMap(), val words: Map<String, String> = emptyMap())
 
     private var content: Content = runCatching {
         Gson().fromJson(run(Base64.getDecoder().decode(options.saved["secrets"]!!), protect = false)!!.toString(Charsets.UTF_8), Content::class.java)
@@ -39,12 +39,15 @@ class Secrets(private val options: Options) {
     /** Lines that SiteSession understands. */
     var cookies: List<String>
         get() = content.cookies
-        set(value) = change(Content(value, content.passwords))
+        set(value) = change(Content(value, content.passwords, content.words))
+
+    fun word(name: String): String? = content.words[name]
+    fun remember(name: String, word: String) = change(Content(content.cookies, content.passwords, content.words + (name to word)))
 
     fun password(board: String, post: Long): String? = content.passwords["$board/$post"]
 
     fun rememberPassword(board: String, post: Long, password: String) =
-        change(Content(content.cookies, (content.passwords + ("$board/$post" to password)).entries.toList().takeLast(1_000).associate { it.key to it.value }))
+        change(Content(content.cookies, (content.passwords + ("$board/$post" to password)).entries.toList().takeLast(1_000).associate { it.key to it.value }, content.words))
 
     @Synchronized
     private fun change(new: Content) {
