@@ -58,18 +58,18 @@ private fun parseTheme(json: String?): KurobaTheme? = runCatching {
 }.getOrNull()
 
 class ThemeStore(saved: Map<String, String>, private val save: (String, String) -> Unit) {
-    private var light by mutableStateOf(saved["theme"] == Themes.Shironeko.name)
+    private var lightInUse by mutableStateOf(saved["theme"] == Themes.Shironeko.name)
     private var darkTheme by mutableStateOf(parseTheme(saved["theme-dark"])?.takeIf { !it.isLight } ?: Themes.Kuroneko)
     private var lightTheme by mutableStateOf(parseTheme(saved["theme-light"])?.takeIf { it.isLight } ?: Themes.Shironeko)
 
     var isLight: Boolean
-        get() = light
+        get() = lightInUse
         set(value) {
-            light = value
+            lightInUse = value
             save("theme", if (value) Themes.Shironeko.name else Themes.Kuroneko.name)
         }
 
-    val current get() = of(light)
+    val current get() = of(lightInUse)
     fun of(isLight: Boolean) = if (isLight) lightTheme else darkTheme
 
     /** Takes the place of the dark or the light theme, whichever it is. */
