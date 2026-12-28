@@ -114,6 +114,7 @@ fun MainScreen(
                             SettingsPane(theme, proxy, browser, { onSection(Section.BROWSE) }, onToggleTheme, onProxy)
                         else -> SplitPanes(theme, section, browser, catalogView, !minimized, { onSection(Section.BROWSE) }, onCatalogView)
                     }
+                    if (browser.showSites) SitesDialog(theme, browser) { browser.showSites = false }
                     browser.viewer?.let { viewer ->
                         key(viewer) { MediaViewer(theme, browser, viewer, catalogView, minimized) { browser.viewer = null } }
                     }
@@ -204,6 +205,9 @@ private fun SettingsPane(
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().dragToScroll(scroll).verticalScroll(scroll).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = onBack) { Text("Back to browsing") }
+        Text("Sites", color = Color(theme.accent))
+        Button(onClick = { browser.showSites = true }) { Text("Sites (${browser.sites.active.size} turned on)") }
+
         Text("Appearance", color = Color(theme.accent))
         Button(onClick = onToggleTheme) { Text("Theme: ${theme.name}") }
         AmountSlider("Thumbnail size", browser.options.thumbnails)

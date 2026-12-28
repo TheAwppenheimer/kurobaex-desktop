@@ -16,7 +16,7 @@ class Places(private val dao: PlaceDao, private val scope: CoroutineScope, saved
 
     fun store(tab: ThreadTab) {
         if (tab.lastSeen == 0L) return
-        put(tab.board.code, tab.number, tab.lastSeen, tab.topPost)
+        put(tab.board.key, tab.number, tab.lastSeen, tab.topPost)
     }
 
     fun markRead(board: String, thread: Long, post: Long) = put(board, thread, post, find(board, thread)?.topPost ?: 0L)

@@ -61,6 +61,7 @@ import kurobaex.core.KurobaTheme
 import kurobaex.core.MAX_MATCHERS
 import kurobaex.core.MatcherPart
 import kurobaex.core.compilePattern
+import kurobaex.sites.boardLabel
 
 /** "120 / 3 (1)": all replies, unread ones, and unread replies to you. The style tells the thread's state, as in KurobaEx. */
 fun bookmarkCount(theme: KurobaTheme, entry: BookmarkEntity): AnnotatedString = buildAnnotatedString {
@@ -274,7 +275,7 @@ private fun BookmarkRow(theme: KurobaTheme, browser: Browser, entry: BookmarkEnt
             // A click on the numbers switches watching on or off, as in KurobaEx.
             Row(Modifier.clickable { browser.bookmarks.toggleWatching(entry) }) {
                 Text(bookmarkCount(theme, entry), fontSize = 14.sp)
-                Text("   /${entry.board}/  ${moreInfo(entry)}", color = Color(theme.textHint), fontSize = 13.sp)
+                Text("   ${boardLabel(entry.board)}  ${moreInfo(entry)}", color = Color(theme.textHint), fontSize = 13.sp)
             }
         }
     }
@@ -302,7 +303,7 @@ private fun Picture(theme: KurobaTheme, browser: Browser, entry: BookmarkEntity,
     Box(modifier.background(Color(theme.backSecondary)), contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text("/${entry.board}/", color = Color(theme.accent))
+        else Text(boardLabel(entry.board), color = Color(theme.accent))
     }
 }
 

@@ -2,11 +2,15 @@ package kurobaex.app
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,18 +38,29 @@ import kurobaex.sites.PostHide
 import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import kurobaex.sites.ThreadLink
+import kurobaex.sites.ChanSite
+import kurobaex.sites.FOURCHAN
+import kurobaex.sites.Lynxchan
+import kurobaex.sites.PageGone
+import kurobaex.sites.Sites
+import kurobaex.sites.boardKey
+import kurobaex.sites.boardsOnPage
+import kurobaex.sites.codeOf
+import kurobaex.sites.readBoardList
+import kurobaex.sites.siteOf
 import kurobaex.sites.WebLink
 import kurobaex.sites.mergePosts
 import kurobaex.sites.parseIdentifier
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.awt.Desktop
 import java.io.File
 import java.io.IOException
 import java.io.Reader
-
-/** The site says the page does not exist. */
-class PageGone(message: String) : IOException(message)
+import java.net.ConnectException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /** A piece of the screen that loads something from the network. */
 class Loadable<T>(
@@ -57,6 +72,15 @@ class Loadable<T>(
 )
 
 private const val MAX_CACHED_THUMBNAILS = 400
+
+/** Board lists change rarely, so they are kept on disk this long. */
+private const val BOARDS_KEPT_MS = 7L * 24 * 60 * 60 * 1000
+
+private class SavedBoardList(val time: Long, val boards: List<Board>)
+
+/** Boards saved by versions before 0.10 have no site. */
+@Suppress("USELESS_ELVIS")
+private fun Board.repaired() = Board(code, title, workSafe, customSpoilers, site ?: FOURCHAN)
 
 class Browser(
     private val scope: CoroutineScope,
@@ -80,8 +104,12 @@ class Browser(
         viewer = ViewerState(items, start, tab, sound)
     }
 
-    var boards by mutableStateOf(Loadable<Board>())
-        private set
+    val sites = SiteList(options, save)
+    var showSites by mutableStateOf(false)
+    private val boardLists = mutableStateMapOf<String, Loadable<Board>>()
+
+    /** The boards of the site that is chosen in the board list. */
+    val boards: Loadable<Board> get() = boardLists[sites.current.name] ?: Loadable()
     val boardTabs = mutableStateListOf<BoardTab>()
     var activeBoard by mutableStateOf<BoardTab?>(null)
         private set
@@ -100,14 +128,17 @@ class Browser(
     var activeTab by mutableStateOf<ThreadTab?>(null)
         private set
 
-    private var boardsJob: Job? = null
+    private val boardJobs = HashMap<String, Job>()
 
     private var clientProxy: ProxyConfig? = null
     private var client = httpClient(null, session)
 
-    // 4chan asks programs to make no more than one API request per second.
-    private val apiTurn = Mutex()
-    private var lastApiRequest = 0L
+    private class Turn {
+        val mutex = Mutex()
+        var last = 0L
+    }
+
+    private val turns = HashMap<String, Turn>()
 
     private val thumbnailSlots = Semaphore(4)
     private val thumbnails = object : LinkedHashMap<String, ImageBitmap>(64, 0.75f, true) {
@@ -123,14 +154,19 @@ class Browser(
         client
     }
 
-    private suspend fun <T> api(url: String, read: (Reader) -> T): T = checkNotNull(changed(url, null, {}, read))
+    private suspend fun <T> api(url: String, isPage: Boolean = false, read: (Reader) -> T): T =
+        checkNotNull(changed(url, null, {}, isPage, read))
 
     /** Null when nothing changed on the site since the time given in [since]. */
-    private suspend fun <T> changed(url: String, since: String?, onTime: (String?) -> Unit, read: (Reader) -> T): T? {
+    private suspend fun <T> changed(url: String, since: String?, onTime: (String?) -> Unit, isPage: Boolean = false, read: (Reader) -> T): T? {
         val http = client()
-        apiTurn.withLock {
-            delay(lastApiRequest + 1_000 - System.currentTimeMillis())
-            lastApiRequest = System.currentTimeMillis()
+        val host = url.substringAfter("://").substringBefore('/')
+        // 4chan asks programs to make no more than one API request per second. Other sites name no limit.
+        val pause = if (host.endsWith("4cdn.org") || host.endsWith("4chan.org")) 1_000 else 500
+        val turn = turns.getOrPut(host) { Turn() }
+        turn.mutex.withLock {
+            delay(turn.last + pause - System.currentTimeMillis())
+            turn.last = System.currentTimeMillis()
         }
         return withContext(Dispatchers.IO) {
             val request = Request.Builder().url(url)
@@ -140,7 +176,21 @@ class Browser(
                 if (response.needsBrowserCheck()) throw BrowserCheckNeeded(url)
                 if (response.code == 404) throw PageGone("Not found. It may have been deleted.")
                 if (!response.isSuccessful) throw IOException("Server answered ${response.code}")
-                read(response.body.charStream()).also { onTime(response.header("Last-Modified")) }
+                val body = response.body.charStream().buffered()
+                // Data was asked for. A web page instead is nearly always a check for robots.
+                body.mark(64)
+                val start = CharArray(32).let { String(it, 0, body.read(it).coerceAtLeast(0)) }.trimStart('\uFEFF', ' ', '\r', '\n')
+                body.reset()
+                if (!isPage && start.startsWith("<")) throw BrowserCheckNeeded(url)
+                try {
+                    read(body)
+                } catch (wrong: JsonParseException) {
+                    throw IOException("The site sent something this app cannot read.", wrong)
+                } catch (wrong: IllegalStateException) {
+                    throw IOException("The site sent something this app cannot read.", wrong)
+                } catch (wrong: ClassCastException) {
+                    throw IOException("The site sent something this app cannot read.", wrong)
+                }.also { onTime(response.header("Last-Modified")) }
             }
         }
     }
@@ -153,26 +203,134 @@ class Browser(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                publish(
-                    Loadable(
-                        previous,
-                        error = error.message ?: error.javaClass.simpleName,
-                        checkUrl = (error as? BrowserCheckNeeded)?.url,
-                    ),
-                )
+                publish(failed(previous, error))
             }
         }
     }
 
-    fun loadBoards() {
-        boardsJob?.cancel()
-        boardsJob = load(boards.items, { boards = it }) { api(Chan4.boardsUrl, Chan4::readBoards) }
+    private fun <T> failed(previous: List<T>, error: Exception) = Loadable(
+        previous,
+        error = error.message ?: error.javaClass.simpleName,
+        checkUrl = (error as? BrowserCheckNeeded)?.url,
+    )
+
+    private fun boardFile(site: String) = File(dataFolder, "boards/${site.replace(Regex("[^A-Za-z0-9._-]"), "_")}.json")
+
+    /** Shows the boards of a site. They come from the disk when they were loaded not long ago. */
+    fun chooseSite(site: ChanSite) {
+        sites.choose(site)
+        choosingBoard = true
+        showBoards(site)
+    }
+
+    fun showBoards(site: ChanSite = sites.current) {
+        if (boardJobs[site.name]?.isActive == true) return
+        val kept = keptBoards(site)
+        if (kept == null || System.currentTimeMillis() - kept.time > BOARDS_KEPT_MS) loadBoards(site)
+    }
+
+    private fun keptBoards(site: ChanSite): SavedBoardList? {
+        val kept = runCatching { Gson().fromJson(boardFile(site.name).readText(), SavedBoardList::class.java) }.getOrNull() ?: return null
+        if (boardLists[site.name]?.items.isNullOrEmpty()) boardLists[site.name] = Loadable(kept.boards.map { it.repaired() })
+        return kept
+    }
+
+    fun loadBoards(site: ChanSite = sites.current) {
+        val name = site.name
+        boardJobs[name]?.cancel()
+        val old = boardLists[name]?.items.orEmpty()
+        if (site.boardsUrl(1) == null) {
+            boardLists[name] = Loadable(site.builtInBoards)
+            return
+        }
+        boardLists[name] = Loadable(old, loading = true)
+        boardJobs[name] = scope.launch {
+            val found = LinkedHashMap<String, Board>()
+            try {
+                var page = 1
+                var pages = 1
+                // Some sites have thousands of boards, sent in many pieces. Each piece is shown at once.
+                while (page <= pages) {
+                    val part = api(site.boardsUrl(page)!!, read = site::readBoards)
+                    pages = part.pages
+                    part.boards.forEach { found.putIfAbsent(it.code, it) }
+                    if (found.size > old.size) boardLists[name] = Loadable(found.values.toList(), loading = page < pages)
+                    page++
+                }
+                val boards = found.values.toList()
+                boardLists[name] = Loadable(boards)
+                withContext(Dispatchers.IO) {
+                    val file = boardFile(name)
+                    file.parentFile.mkdirs()
+                    file.writeText(Gson().toJson(SavedBoardList(System.currentTimeMillis(), boards)))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                boardLists[name] = failed(if (found.size > old.size) found.values.toList() else old, error)
+            }
+        }
+    }
+
+    /**
+     * Opens what the person typed: the name or address of a site, or a link to a board or thread.
+     * An unknown site is tried as one of the two most common kinds. Returns what went wrong, or null.
+     */
+    suspend fun addSite(text: String): String? {
+        val clean = text.trim()
+        val wanted = clean.lowercase()
+        val address = webAddress(clean)
+        val known = Sites.all.firstOrNull { it.name.lowercase() == wanted }
+            ?: address?.let { Sites.byHost(it.host) }?.takeIf { '.' in clean && (address.port == 443 || address.port == 80) }
+            ?: Sites.all.filter { it.name.lowercase().startsWith(wanted) }.singleOrNull()
+        if (known != null) {
+            chooseSite(known)
+            if (address != null && address.encodedPath.length > 1) openIdentifier(clean)
+            return null
+        }
+        if (address == null) return "That is not a site this app knows. Type its web address."
+        val root = rootOf(address)
+        try {
+            val site = lookAt(root, address) ?: return "This site is of a kind the app cannot read. It understands sites made with vichan or LynxChan."
+            chooseSite(site)
+            return null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: BrowserCheckNeeded) {
+            return "This site asks for a browser check before it can be added."
+        } catch (error: Exception) {
+            return "The site did not answer: ${error.message}"
+        }
+    }
+
+    private suspend fun lookAt(root: String, address: HttpUrl): ChanSite? {
+        /** Null when the site has no such page or it holds something else. */
+        suspend fun <T> attempt(url: String, isPage: Boolean = false, read: (Reader) -> T): T? = try {
+            api(url, isPage, read)
+        } catch (error: IOException) {
+            // No answer at all is a different problem, which the person should hear about.
+            if (error is UnknownHostException || error is ConnectException || error is SSLException) throw error
+            null
+        }
+        val lynx = Lynxchan("?", root)
+        if (attempt(lynx.boardsUrl(1)) { lynx.readBoards(it).boards }?.isNotEmpty() == true) return sites.add(address, "lynxchan", null)
+        if (attempt("$root/boards.json") { readBoardList(JsonParser.parseReader(it), "?").boards }?.isNotEmpty() == true) {
+            return sites.add(address, "vichan", null)
+        }
+        val page = attempt("$root/", isPage = true) { it.readText() }.orEmpty()
+        val typed = address.pathSegments.firstOrNull { it.isNotBlank() }?.let { it to it }
+        val boards = (listOfNotNull(typed) + boardsOnPage(page, address.host)).distinctBy { it.first }
+        // One real catalog proves that the rest can be read too.
+        val works = boards.take(3).any { (code, _) ->
+            attempt("$root/$code/catalog.json") { JsonParser.parseReader(it) is JsonArray } == true
+        }
+        return if (works) sites.add(address, "vichan", boards) else null
     }
 
     /** Opens a board in its own tab, or switches to the tab that already has it. */
     fun openBoard(selected: Board) {
-        val tab = boardTabs.firstOrNull { it.board.code == selected.code } ?: BoardTab(selected).also { boardTabs.add(it) }
-        history.visited(selected.code, 0, "/${selected.code}/ ${selected.title}")
+        val tab = boardTabs.firstOrNull { it.board.key == selected.key } ?: BoardTab(selected).also { boardTabs.add(it) }
+        history.visited(selected.key, 0, "${selected.label} ${selected.title}")
         activate(tab)
     }
 
@@ -185,8 +343,27 @@ class Browser(
 
     fun reloadCatalog(tab: BoardTab) {
         tab.job?.cancel()
+        val chan = tab.board.chan
         tab.job = load(tab.catalog.items, { tab.catalog = it }) {
-            api(Chan4.catalogUrl(tab.board.code)) { Chan4.readCatalog(it, tab.board) }
+            val page = api(chan.catalogUrl(tab.board.code, 1)) { chan.readCatalog(it, tab.board) }
+            tab.page = 1
+            tab.pages = page.pages
+            page.threads
+        }
+    }
+
+    /** Adds the next page of a catalog, on sites that do not send all of it at once. */
+    fun loadMore(tab: BoardTab) {
+        if (tab.catalog.loading || tab.page >= tab.pages) return
+        val chan = tab.board.chan
+        val before = tab.catalog.items
+        tab.job = load(before, { tab.catalog = it }) {
+            val next = tab.page + 1
+            val page = api(chan.catalogUrl(tab.board.code, next)) { chan.readCatalog(it, tab.board) }
+            tab.page = next
+            tab.pages = page.pages
+            // Threads move between pages while someone reads.
+            (before + page.threads).distinctBy { it.number }
         }
     }
 
@@ -200,9 +377,9 @@ class Browser(
         archive.job?.cancel()
         archive.job = load(archive.threads.items, { archive.threads = it }) {
             try {
-                api(Chan4.archiveUrl(tab.board.code), Chan4::readArchive)
+                api(tab.board.chan.archiveUrl(tab.board.code) ?: throw PageGone("none"), isPage = true, read = Chan4::readArchive)
             } catch (_: PageGone) {
-                throw IOException("Board /${tab.board.code}/ has no archive.")
+                throw IOException("Board ${tab.board.label} has no archive.")
             }
         }
     }
@@ -229,13 +406,13 @@ class Browser(
 
     /** [tab] is null for a thread in the catalog. */
     fun isHidden(board: Board, tab: ThreadTab?, post: Post): Boolean =
-        if (tab != null) post.number in tab.hidden else hides.ofThread(board.code, post.number) != null
+        if (tab != null) post.number in tab.hidden else hides.ofThread(board.key, post.number) != null
 
     fun restore(tab: ThreadTab, post: Long) {
-        val chain = hides.of(tab.board.code, tab.number)[post]?.withReplies ?: false
-        hides.remove(tab.board.code, tab.number, post)
+        val chain = hides.of(tab.board.key, tab.number)[post]?.withReplies ?: false
+        hides.remove(tab.board.key, tab.number, post)
         // Still hidden as an answer to a hidden post: then it needs a note of its own.
-        if (post in tab.hidden) hides.put(tab.board.code, tab.number, post, PostHide(true, chain, restored = true))
+        if (post in tab.hidden) hides.put(tab.board.key, tab.number, post, PostHide(true, chain, restored = true))
     }
 
     fun closeBoard(tab: BoardTab) {
@@ -261,9 +438,10 @@ class Browser(
 
     /** Returns false when the text could not be understood. */
     fun openIdentifier(text: String): Boolean {
+        val here = activeBoard?.board?.site ?: sites.current.name
         when (val target = parseIdentifier(text, activeBoard?.board?.code)) {
-            is BoardLink -> openBoard(boardByCode(target.board))
-            is ThreadLink -> openThread(boardByCode(target.board), target.thread, target.post)
+            is BoardLink -> openBoard(boardByCode(boardKey(target.site ?: here, target.board)))
+            is ThreadLink -> openThread(boardByCode(boardKey(target.site ?: here, target.board)), target.thread, target.post)
             else -> return false
         }
         return true
@@ -287,14 +465,19 @@ class Browser(
         }
     }
 
-    private fun boardByCode(code: String) =
-        boards.items.firstOrNull { it.code == code } ?: Board(code, code, workSafe = false, customSpoilers = -1)
+    private fun boardByCode(key: String): Board {
+        val site = siteOf(key)
+        if (boardLists[site] == null) keptBoards(Sites.byName(site))
+        return boardLists[site]?.items?.firstOrNull { it.key == key }
+            ?: Sites.byName(site).builtInBoards.firstOrNull { it.key == key }
+            ?: Board(codeOf(key), "", workSafe = true, customSpoilers = -1, site = site)
+    }
 
     /** Opens a thread in its own tab, or switches to the tab that already has it. */
     fun openThread(owner: Board, number: Long, post: Long? = null) {
-        val tab = tabs.firstOrNull { it.board.code == owner.code && it.number == number }
-            ?: ThreadTab(owner, number, "No.$number", places.find(owner.code, number), hides).also { tabs.add(it) }
-        history.visited(owner.code, number, tab.title)
+        val tab = tabs.firstOrNull { it.board.key == owner.key && it.number == number }
+            ?: ThreadTab(owner, number, "No.$number", places.find(owner.key, number), hides).also { tabs.add(it) }
+        history.visited(owner.key, number, tab.title)
         tab.popups.clear()
         if (post != null) tab.goTo = post
         activate(tab)
@@ -335,17 +518,17 @@ class Browser(
     private fun checkThread(tab: ThreadTab) {
         tab.job?.cancel()
         val previous = tab.posts.items
-        val known = bookmarks.find(tab.board.code, tab.number)?.lastPost ?: 0L
+        val known = bookmarks.find(tab.board.key, tab.number)?.lastPost ?: 0L
         tab.job = load(previous, tab::show) {
             try {
                 val fresh = changed(
-                    Chan4.threadUrl(tab.board.code, tab.number), tab.lastChanged.takeIf { previous.isNotEmpty() },
+                    tab.board.chan.threadUrl(tab.board.code, tab.number), tab.lastChanged.takeIf { previous.isNotEmpty() },
                     onTime = { tab.lastChanged = it },
-                ) { Chan4.readThread(it, tab.board) }
+                ) { tab.board.chan.readThread(it, tab.board) }
                 val posts = if (fresh == null) previous else mergePosts(previous, fresh)
                 posts.firstOrNull()?.let {
                     tab.title = threadTitle(it)
-                    history.describe(tab.board.code, tab.number, tab.title, it.image?.thumbnailUrl)
+                    history.describe(tab.board.key, tab.number, tab.title, it.image?.thumbnailUrl)
                 }
                 tab.gone = false
                 tab.caughtUp = maxOf(tab.caughtUp, known)
@@ -385,13 +568,13 @@ class Browser(
     private var looking = false
 
     private fun isBehind(tab: ThreadTab): Boolean {
-        val newest = bookmarks.find(tab.board.code, tab.number)?.lastPost ?: return false
+        val newest = bookmarks.find(tab.board.key, tab.number)?.lastPost ?: return false
         return newest > tab.caughtUp && newest > (tab.posts.items.lastOrNull()?.number ?: return false)
     }
 
     /** The thread on screen tells its bookmark what was read; it needs no check of its own. */
     private fun updateOpenBookmark(tab: ThreadTab) {
-        val entry = bookmarks.find(tab.board.code, tab.number) ?: return
+        val entry = bookmarks.find(tab.board.key, tab.number) ?: return
         val posts = tab.posts.items
         if (posts.isEmpty() || isBehind(tab)) return // Old posts would wipe the counts of the new ones.
         val state = listOf(tab, System.identityHashCode(posts), tab.lastSeen, tab.gone, entry, bookmarks.myPosts(entry.board, entry.thread))
@@ -406,7 +589,7 @@ class Browser(
 
     fun toggleBookmark(tab: ThreadTab) {
         val first = tab.posts.items.firstOrNull()
-        toggleBookmark(tab.board.code, tab.number, tab.title, first?.image?.thumbnailUrl, first)
+        toggleBookmark(tab.board.key, tab.number, tab.title, first?.image?.thumbnailUrl, first)
     }
 
     fun toggleBookmark(board: String, thread: Long, title: String, thumbnail: String?, first: Post?) {
@@ -478,7 +661,7 @@ class Browser(
         val before = bookmarks.all
         for (entry in before) {
             if (!entry.watching || (justNew && entry.fetched)) continue
-            val open = activeTab?.takeIf { it.board.code == entry.board && it.number == entry.thread }
+            val open = activeTab?.takeIf { it.board.key == entry.board && it.number == entry.thread }
             // The thread on screen refreshes itself and passes on what it finds.
             if (open != null && looking && options.autoRefresh.on && open.canRefresh && entry.fetched) continue
             checkBookmark(entry)
@@ -491,9 +674,10 @@ class Browser(
 
     private suspend fun checkBookmark(old: BookmarkEntity) {
         var changedAt = old.lastChanged
+        val board = boardByCode(old.board)
         val result = runCatching {
-            changed(Chan4.threadUrl(old.board, old.thread), old.lastChanged.takeIf { old.fetched }, { changedAt = it }) {
-                Chan4.readThread(it, boardByCode(old.board))
+            changed(board.chan.threadUrl(board.code, old.thread), old.lastChanged.takeIf { old.fetched }, { changedAt = it }) {
+                board.chan.readThread(it, board)
             }
         }
         // The bookmark may have been changed or deleted while the site was answering.
@@ -516,8 +700,9 @@ class Browser(
     private suspend fun checkPages(board: String) {
         val now = System.currentTimeMillis()
         if (now - (pageTimes[board] ?: 0L) < 5 * 60_000L) return
+        val address = Sites.byName(siteOf(board)).pagesUrl(codeOf(board)) ?: return
         val pages = try {
-            api(Chan4.pagesUrl(board), Chan4::readPages)
+            api(address, read = Chan4::readPages)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -559,13 +744,16 @@ class Browser(
 
     fun restoreBoards() {
         val saved = runCatching { Gson().fromJson(options.saved["board-tabs"], SavedBoards::class.java) }.getOrNull() ?: return
-        boardTabs.addAll(saved.boards.map(::BoardTab))
+        boardTabs.addAll(saved.boards.map { BoardTab(it.repaired()) })
         boardTabs.getOrNull(saved.active)?.let(::activate)
     }
 
     fun restoreTabs() {
         val saved = runCatching { Gson().fromJson(options.saved["tabs"], SavedTabs::class.java) }.getOrNull() ?: return
-        tabs.addAll(saved.tabs.map { ThreadTab(it.board, it.number, it.title, places.find(it.board.code, it.number), hides) })
+        tabs.addAll(saved.tabs.map {
+            val board = it.board.repaired()
+            ThreadTab(board, it.number, it.title, places.find(board.key, it.number), hides)
+        })
         tabs.getOrNull(saved.active)?.let(::activate)
     }
 
@@ -573,12 +761,13 @@ class Browser(
     fun follow(tab: ThreadTab, target: LinkTarget) {
         when (target) {
             is PostLink -> tab.showPosts(listOf(target.post))
-            is ThreadLink -> when {
-                target.board != tab.board.code || target.thread != tab.number ->
-                    openThread(boardByCode(target.board), target.thread, target.post)
-                target.post != null -> tab.showPosts(listOf(target.post!!))
+            is ThreadLink -> {
+                val key = boardKey(target.site ?: tab.board.site, target.board)
+                val post = target.post
+                if (key != tab.board.key || target.thread != tab.number) openThread(boardByCode(key), target.thread, post)
+                else tab.showPosts(listOf(post ?: target.thread))
             }
-            is BoardLink -> openBoard(boardByCode(target.board))
+            is BoardLink -> openBoard(boardByCode(boardKey(target.site ?: tab.board.site, target.board)))
             is WebLink -> openWebsite(target.url)
         }
     }
@@ -601,7 +790,7 @@ class Browser(
             tab.job = Job().apply { complete() }
             tab.catalog = Loadable(threads)
             boardTabs.add(tab)
-            history.visited(board.code, 0, "/${board.code}/ ${board.title}")
+            history.visited(board.key, 0, "${board.label} ${board.title}")
         }
         for (thread in threads) {
             val tab = ThreadTab(boards[0], thread.number, threadTitle(thread), null, hides)
@@ -609,8 +798,8 @@ class Browser(
             tab.show(Loadable(posts))
             tab.nextRefresh = Long.MAX_VALUE
             tabs.add(tab)
-            history.visited(boards[0].code, thread.number, tab.title)
-            history.describe(boards[0].code, thread.number, tab.title, thread.image?.thumbnailUrl)
+            history.visited(boards[0].key, thread.number, tab.title)
+            history.describe(boards[0].key, thread.number, tab.title, thread.image?.thumbnailUrl)
         }
         activate(boardTabs.first())
         activate(tabs.first())
@@ -634,15 +823,15 @@ class Browser(
 
     /** One after another. Goes on when the album is closed. */
     fun downloadAll(album: AlbumState, items: List<MediaItem>) {
-        val waiting = items.filter { item -> album.saving[item.post].let { it == null || it == Saving.FAILED } }
+        val waiting = items.filter { item -> album.saving[item.image.imageUrl].let { it == null || it == Saving.FAILED } }
         if (waiting.isEmpty()) return
-        waiting.forEach { album.saving[it.post!!] = Saving.WAITING }
+        waiting.forEach { album.saving[it.image.imageUrl] = Saving.WAITING }
         album.message = "Saving ${waiting.size} files..."
         scope.launch {
             var failed = 0
             for (item in waiting) {
-                album.saving[item.post!!] = Saving.RUNNING
-                album.saving[item.post] = try {
+                album.saving[item.image.imageUrl] = Saving.RUNNING
+                album.saving[item.image.imageUrl] = try {
                     download(item.image)
                     Saving.DONE
                 } catch (cancelled: CancellationException) {
@@ -684,9 +873,11 @@ class Browser(
         return thumbnailSlots.withPermit {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                        if (!response.isSuccessful) return@use null
-                        org.jetbrains.skia.Image.makeFromEncoded(response.body.bytes()).toComposeImageBitmap()
+                    thumbnailAddresses(url).firstNotNullOfOrNull { address ->
+                        http.newCall(Request.Builder().url(address).build()).execute().use { response ->
+                            if (!response.isSuccessful) return@use null
+                            org.jetbrains.skia.Image.makeFromEncoded(response.body.bytes()).toComposeImageBitmap()
+                        }
                     }
                 }
                 if (bitmap != null) thumbnails[url] = bitmap
@@ -697,5 +888,12 @@ class Browser(
                 null
             }
         }
+    }
+
+    /** Added vichan sites do not say which kind of picture their thumbnails are, so the usual kinds are tried. */
+    private fun thumbnailAddresses(url: String): List<String> {
+        if (!url.endsWith(".png") || "/thumb/" !in url) return listOf(url)
+        val base = url.removeSuffix(".png")
+        return listOf(url, "$base.jpg", "$base.webp", "$base.gif")
     }
 }

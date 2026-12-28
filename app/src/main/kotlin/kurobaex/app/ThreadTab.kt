@@ -12,7 +12,6 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kurobaex.sites.Board
 import kurobaex.sites.Post
-import kurobaex.sites.commentSpans
 import kurobaex.sites.hiddenPosts
 import kurobaex.sites.repliesByPost
 
@@ -28,6 +27,10 @@ class BoardTab(val board: Board) {
 
     /** The search text, or null when the search box is closed. */
     var search by mutableStateOf<String?>(null)
+
+    /** How much of the catalog is loaded, on sites that send it page by page. */
+    var page by mutableStateOf(1)
+    var pages by mutableStateOf(1)
 
     /** Shown instead of the catalog while they are not null. */
     var archive by mutableStateOf<BoardArchive?>(null)
@@ -51,7 +54,7 @@ class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceE
     var replies by mutableStateOf<Map<Long, List<Long>>>(emptyMap())
         private set
     /** Posts to fold away (true) or leave out (false). */
-    val hidden by derivedStateOf { hiddenPosts(number, replies, hides.of(board.code, number)) }
+    val hidden by derivedStateOf { hiddenPosts(number, replies, hides.of(board.key, number)) }
 
     /** A post that is about to be hidden (true) or removed (false), until the question about its replies is answered. */
     var hideQuestion by mutableStateOf<Pair<Long, Boolean>?>(null)
@@ -137,5 +140,5 @@ class ThreadTab(val board: Board, val number: Long, title: String, place: PlaceE
 }
 
 fun threadTitle(post: Post): String =
-    post.subject ?: commentSpans(post.commentHtml).joinToString("") { it.text }.replace('\n', ' ').trim()
+    post.subject ?: post.text.replace('\n', ' ').trim()
         .take(60).ifEmpty { "No.${post.number}" }

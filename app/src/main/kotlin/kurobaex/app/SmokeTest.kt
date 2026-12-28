@@ -136,6 +136,8 @@ suspend fun runSmokeTest(
 
         checkListsAndAlbums(browser, tab, board, root, pages, window, screenshots, showView, showSection)
 
+        checkOtherSites(browser, tab, root, pages, screenshots)
+
         // A thread on the small server that changes between refreshes.
         browser.activate(tab)
         val realApi = Chan4.api
@@ -464,11 +466,11 @@ private suspend fun checkHidingAndAlbums(
     val savedTo = browser.downloadFolder
     browser.downloadFolder = Files.createTempDirectory("kurobaex-album").toFile()
     val pictures = mediaItems(browser, board, tab, tab.posts.items)
-    album.selected = pictures.mapNotNull { it.post }.toSet()
+    album.selected = pictures.map { it.image.imageUrl }.toSet()
     delay(500)
     if (screenshots) screenshot("albumselect")
     browser.downloadAll(album, pictures)
-    until("the album to be saved") { pictures.all { album.saving[it.post] == Saving.DONE } }
+    until("the album to be saved") { pictures.all { album.saving[it.image.imageUrl] == Saving.DONE } }
     check(browser.downloadFolder.list()!!.size == pictures.size) { "Files are missing" }
     browser.downloadFolder = savedTo
     press(KeyEvent.VK_ESCAPE)
@@ -478,8 +480,8 @@ private suspend fun checkHidingAndAlbums(
     browser.activeBoard!!.album = null
 
     // The archive page of a board.
-    val realSite = Chan4.site
-    Chan4.site = root
+    val realSite = Chan4.address
+    Chan4.address = root
     pages["/test/archive"] = "<table id='arc-list'><tbody>" +
         (1..60).joinToString("") { "<tr><td>${5000 - it}</td><td><b>Old thread $it</b>: made-up text</td><td></td></tr>" } + "</tbody></table>"
     browser.openArchive(browser.activeBoard!!)
@@ -491,6 +493,63 @@ private suspend fun checkHidingAndAlbums(
     until("a missing archive to be told") { browser.activeBoard!!.archive!!.threads.error?.contains("no archive") == true }
     press(KeyEvent.VK_ESCAPE)
     until("Esc to close the archive") { browser.activeBoard!!.archive == null }
-    Chan4.site = realSite
+    Chan4.address = realSite
     println("Smoke: hiding, albums and archive ok")
+}
+
+/** Adds two made-up sites of different kinds by their address, both on the small local server. */
+private suspend fun checkOtherSites(browser: Browser, before: ThreadTab, root: String, pages: MutableMap<String, String>, screenshots: Boolean) {
+    val homeBoard = browser.activeBoard!!
+    val file = """{"originalName":"a cat.png","path":"/sample.png","thumb":"/sample.png","mime":"image/png","size":39000,"width":640,"height":480}"""
+    fun op(number: Int) = """"threadId":$number,"subject":"Thread $number elsewhere","markdown":"Made-up text<br><strong>bold</strong>",""" +
+        """"creation":"2026-12-06T16:52:00.000Z","files":[$file,$file,$file]"""
+    pages["/boards.js"] = """{"status":"ok","data":{"pageCount":1,"boards":[{"boardUri":"lynx","boardName":"Made-up board","tags":["nsfw"]}]}}"""
+    pages["/lynx/1.json"] = """{"pageCount":2,"threads":[{${op(100)}},{${op(20)}}]}"""
+    pages["/lynx/2.json"] = """{"pageCount":2,"threads":[{${op(30)}}]}"""
+    pages["/lynx/res/100.json"] = """{${op(100)},"posts":[{"postId":101,"creation":"2026-12-06T16:53:00.000Z",""" +
+        """"markdown":"<a class=\"quoteLink\" href=\"/lynx/res/100.html#100\">&gt&gt100</a><br><span class=\"greenText\">&gt;green</span>"}]}"""
+
+    check(browser.addSite("no such site") != null) { "Nonsense was taken for a site" }
+    browser.addSite(root)?.let { error("The first site was not added: $it") }
+    val name = root.substringAfter("://")
+    check(browser.sites.current.name == name) { "The new site was not chosen" }
+    until("the boards of the new site") { browser.boards.items.map { it.code } == listOf("lynx") }
+    delay(500)
+    if (screenshots) screenshot("boardlist")
+    browser.openBoard(browser.boards.items[0])
+    val catalog = browser.activeBoard!!
+    until("both pages of the catalog") { catalog.catalog.items.map { it.number } == listOf(100L, 20L, 30L) }
+    browser.openThread(catalog.board, 100)
+    val thread = browser.activeTab!!
+    check(thread != before) { "Two sites share a thread with the same number" }
+    until("the thread of the new site") { thread.posts.items.size == 2 }
+    check(thread.replies == mapOf(100L to listOf(101L))) { "The quote was not understood" }
+    check(mediaItems(browser, thread.board, thread, thread.posts.items).size == 3) { "Files of the post are missing" }
+    browser.toggleBookmark(thread)
+    until("the bookmark elsewhere") { browser.bookmarks.find("$name/lynx", 100)?.fetched == true }
+    check(browser.bookmarks.find("lynx", 100) == null) { "The bookmark has no site" }
+    delay(1_000)
+    if (screenshots) screenshot("othersite")
+
+    pages.remove("/boards.js")
+    pages["/"] = """<div class="boardlist"><a href="/vi/index.html" title="Another made-up board">vi</a></div>"""
+    pages["/vi/catalog.json"] = """[{"page":1,"threads":[{"no":7,"sub":"Seven","com":"text","time":1700000000}]}]"""
+    browser.addSite(root.replace("127.0.0.1", "localhost"))?.let { error("The second site was not added: $it") }
+    until("the boards from its front page") { browser.boards.items.map { it.title } == listOf("Another made-up board") }
+    browser.openBoard(browser.boards.items[0])
+    until("the second catalog") { browser.activeBoard!!.catalog.items.map { it.subject } == listOf("Seven") }
+    browser.showSites = true
+    delay(1_000)
+    if (screenshots) screenshot("sites")
+    browser.showSites = false
+
+    browser.deleteBookmarks(browser.bookmarks.all)
+    browser.closeTab(thread)
+    browser.boardTabs.filter { it.board.site != "4chan" }.forEach(browser::closeBoard)
+    browser.sites.choose(browser.sites.all.first())
+    browser.sites.all.filter(browser.sites::isCustom).forEach(browser.sites::remove)
+    listOf("/", "/vi/catalog.json", "/lynx/1.json", "/lynx/2.json", "/lynx/res/100.json").forEach(pages::remove)
+    browser.activate(homeBoard)
+    browser.activate(before)
+    println("Smoke: other sites ok")
 }

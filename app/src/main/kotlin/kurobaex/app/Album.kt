@@ -53,21 +53,21 @@ import kurobaex.sites.Post
 
 enum class Saving(val title: String) { WAITING("Waiting"), RUNNING("Saving..."), DONE("Saved"), FAILED("Failed") }
 
-/** An open album. Files are known by the number of their post, so new posts do not move the selection. */
+/** An open album. Files are known by their address, so new posts do not move the selection. */
 class AlbumState {
     val gridState = LazyGridState()
     val staggeredState = LazyStaggeredGridState()
 
     /** The files chosen for download, or null when nothing is being chosen. */
-    var selected by mutableStateOf<Set<Long>?>(null)
-    val saving = mutableStateMapOf<Long, Saving>()
+    var selected by mutableStateOf<Set<String>?>(null)
+    val saving = mutableStateMapOf<String, Saving>()
     var message by mutableStateOf<String?>(null)
 }
 
 /** All files of these posts, without those of hidden posts. */
 fun mediaItems(browser: Browser, board: Board, tab: ThreadTab?, posts: List<Post>): List<MediaItem> =
-    posts.withIndex().mapNotNull { (place, post) ->
-        if (browser.isHidden(board, tab, post)) null else post.image?.let { MediaItem(it, board, post.number, place) }
+    posts.withIndex().flatMap { (place, post) ->
+        if (browser.isHidden(board, tab, post)) emptyList() else post.images.map { MediaItem(it, board, post.number, place) }
     }
 
 /** Every picture and video of a thread or a catalog. [tab] is null for a catalog. */
@@ -88,16 +88,16 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
     if (selected != null) {
         PaneBar(theme, "Select images (${selected.size} / ${files.size})", onBack = { state.selected = null }) {
             TextButton(onClick = {
-                state.selected = if (selected.size < files.size) files.mapNotNull { it.post }.toSet() else emptySet()
+                state.selected = if (selected.size < files.size) files.map { it.image.imageUrl }.toSet() else emptySet()
             }) { Text(if (selected.size < files.size) "Select all" else "Select none") }
             IconAction("download", "Download the selected files", tint, enabled = selected.isNotEmpty()) {
-                download(files.filter { it.post in selected })
+                download(files.filter { it.image.imageUrl in selected })
             }
         }
     } else {
         PaneBar(theme, title, if (files.size == 1) "1 file" else "${files.size} files", onBack = onClose) {
             IconAction("download", "Choose files to download", tint) {
-                state.selected = files.mapNotNull { it.post }.filter { state.saving[it] == null }.toSet()
+                state.selected = files.map { it.image.imageUrl }.filter { state.saving[it] == null }.toSet()
             }
             Box {
                 IconAction("more", "More", tint) { menu = true }
@@ -133,8 +133,8 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
     val opened = remember(viewer) { viewer?.index }
     LaunchedEffect(viewer, viewer?.index) {
         if (viewer == null || viewer.tab != tab || viewer.index == opened) return@LaunchedEffect
-        val post = viewer.items[viewer.index].post
-        val place = files.indexOfFirst { it.post == post }
+        val shown = viewer.items[viewer.index]
+        val place = files.indexOfFirst { it.post == shown.post && it.image.imageUrl == shown.image.imageUrl }
         if (place >= 0) if (options.albumGrid.on) state.gridState.scrollToItem(place) else state.staggeredState.scrollToItem(place)
     }
 
@@ -142,7 +142,8 @@ fun Album(theme: KurobaTheme, browser: Browser, state: AlbumState, board: Board,
         val number = item.post ?: 0L
         fun toggle() {
             val now = state.selected.orEmpty()
-            state.selected = if (number in now) now - number else now + number
+            val file = item.image.imageUrl
+            state.selected = if (file in now) now - file else now + file
         }
         ContextMenuArea(items = {
             listOf(
@@ -186,11 +187,11 @@ private fun AlbumTile(
     item: MediaItem,
     subject: String?,
     state: AlbumState,
-    selected: Set<Long>?,
+    selected: Set<String>?,
     onClick: () -> Unit,
 ) {
     val image = item.image
-    val isSelected = selected != null && item.post in selected
+    val isSelected = selected != null && image.imageUrl in selected
     val grid = browser.options.albumGrid.on
     // Very long or wide pictures are kept to a shape that still fits.
     val shape = if (grid || image.width <= 0 || image.height <= 0) 1f else (image.width.toFloat() / image.height).coerceIn(0.4f, 2.5f)
@@ -203,7 +204,7 @@ private fun AlbumTile(
         bitmap?.let {
             Image(it, "Thumbnail", Modifier.fillMaxSize().alpha(if (selected != null && !isSelected) 0.4f else 1f), contentScale = ContentScale.Crop)
         }
-        state.saving[item.post]?.let {
+        state.saving[image.imageUrl]?.let {
             Text(it.title, Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, fontSize = 12.sp)
         }
         if (browser.options.albumDetails.on) {

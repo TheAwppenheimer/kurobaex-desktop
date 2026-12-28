@@ -11,7 +11,7 @@ class Chan4Test {
     @Test
     fun readsBoards() {
         val json = """{"boards":[{"board":"g","title":"Technology","ws_board":1,"cooldowns":{"threads":600}}],"troll_flags":{}}"""
-        assertEquals(listOf(board), Chan4.readBoards(json.reader()))
+        assertEquals(listOf(board), Chan4.readBoards(json.reader()).boards)
     }
 
     @Test
@@ -19,7 +19,7 @@ class Chan4Test {
         val json = """[
             {"page":1,"threads":[{"no":1,"sub":"A &amp; B","time":10,"replies":3,"tim":1700000000000,"ext":".png","filename":"cat","extra":[1]}]},
             {"page":2,"threads":[{"no":2,"time":11}]}]"""
-        val threads = Chan4.readCatalog(json.reader(), board)
+        val threads = Chan4.readCatalog(json.reader(), board).threads
         assertEquals(listOf(1L, 2L), threads.map { it.number })
         assertEquals("A & B", threads[0].subject)
         assertEquals("https://i.4cdn.org/g/1700000000000s.jpg", threads[0].image?.thumbnailUrl)
@@ -53,9 +53,9 @@ class Chan4Test {
     fun understandsLinkAddresses() {
         assertEquals(PostLink(12), linkTarget("#p12"))
         assertEquals(ThreadLink("g", 5, 7), linkTarget("/g/thread/5#p7"))
-        assertEquals(ThreadLink("g", 5, null), linkTarget("https://boards.4chan.org/g/thread/5/some-title"))
-        assertEquals(BoardLink("wsg"), linkTarget("//boards.4chan.org/wsg/"))
-        assertEquals(BoardLink("g"), linkTarget("//boards.4chan.org/g/catalog#s=linux"))
+        assertEquals(ThreadLink("g", 5, null, "4chan"), linkTarget("https://boards.4chan.org/g/thread/5/some-title"))
+        assertEquals(BoardLink("wsg", "4chan"), linkTarget("//boards.4chan.org/wsg/"))
+        assertEquals(BoardLink("g", "4chan"), linkTarget("//boards.4chan.org/g/catalog#s=linux"))
         assertEquals(WebLink("https://example.com/a"), linkTarget("//example.com/a"))
         assertNull(linkTarget("javascript:alert(1)"))
     }
@@ -88,7 +88,7 @@ class Chan4Test {
         assertEquals(BoardLink("wsg"), parseIdentifier("wsg", null))
         assertEquals(ThreadLink("g", 123, null), parseIdentifier(">>123", "g"))
         assertEquals(ThreadLink("v", 123, null), parseIdentifier("/v/123", "g"))
-        assertEquals(ThreadLink("v", 5, 6), parseIdentifier("https://boards.4chan.org/v/thread/5#p6", null))
+        assertEquals(ThreadLink("v", 5, 6, "4chan"), parseIdentifier("https://boards.4chan.org/v/thread/5#p6", null))
         assertNull(parseIdentifier("123", null))
         assertNull(parseIdentifier("not a board", "g"))
     }

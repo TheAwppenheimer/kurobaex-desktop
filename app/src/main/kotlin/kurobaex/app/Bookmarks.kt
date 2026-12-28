@@ -13,7 +13,8 @@ import kurobaex.core.GroupMatcher
 import kurobaex.core.matchesGroup
 import kurobaex.sites.Post
 import kurobaex.sites.PostLink
-import kurobaex.sites.commentSpans
+import kurobaex.sites.codeOf
+import kurobaex.sites.siteOf
 
 const val DEFAULT_GROUP = 0L
 
@@ -63,9 +64,9 @@ class Bookmarks(
     fun toggle(board: String, thread: Long, title: String, thumbnail: String?, first: Post?) {
         find(board, thread)?.let { return delete(listOf(it)) }
         val subject = first?.subject ?: title
-        val comment = commentSpans(first?.commentHtml).joinToString("") { it.text }
+        val comment = first?.text.orEmpty()
         // As in KurobaEx, the default group comes last wherever it stands in the list.
-        val group = groups.firstOrNull { it.id != DEFAULT_GROUP && matchesGroup(it.rules(), "4chan", board, subject, comment) }
+        val group = groups.firstOrNull { it.id != DEFAULT_GROUP && matchesGroup(it.rules(), siteOf(board), codeOf(board), subject, comment) }
         val entry = BookmarkEntity(
             board = board, thread = thread, title = title, thumbnail = thumbnail, groupId = group?.id ?: DEFAULT_GROUP,
             created = System.currentTimeMillis(), position = (all.maxOfOrNull { it.position } ?: 0) + 1,
@@ -184,7 +185,7 @@ class Bookmarks(
         val mine = myPosts(entry.board, entry.thread)
         val unread = posts.filter { it.number > lastSeen && it.number !in mine }
         val replies = if (mine.isEmpty()) 0 else unread.count { post ->
-            commentSpans(post.commentHtml).any { (it.target as? PostLink)?.post in mine }
+            post.spans.any { (it.target as? PostLink)?.post in mine }
         }
         // A pinned closed thread can stay for years without a change, so it is not watched either.
         val finished = first.archived || first.deleted || (first.sticky && first.closed)

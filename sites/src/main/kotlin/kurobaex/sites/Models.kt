@@ -2,7 +2,19 @@
 // https://github.com/K1rakishou/Kuroba-Experimental - adapted 26 December 2026.
 package kurobaex.sites
 
-data class Board(val code: String, val title: String, val workSafe: Boolean, val customSpoilers: Int)
+data class Board(
+    val code: String,
+    val title: String,
+    /** True also when the site does not say. */
+    val workSafe: Boolean,
+    val customSpoilers: Int,
+    val site: String = FOURCHAN,
+) {
+    /** What everything about the board is stored under. */
+    val key get() = boardKey(site, code)
+    val label get() = boardLabel(key)
+    val chan get() = Sites.byName(site)
+}
 
 data class PostImage(
     val fileName: String,
@@ -34,7 +46,24 @@ data class Post(
     val uniqueIps: Int = -1,
     /** Removed from the site while the thread was open here. */
     val deleted: Boolean = false,
-)
+    /** Most sites allow several files in one post. */
+    val moreImages: List<PostImage> = emptyList(),
+    /** Where the post stands. Left out for posts that did not come from a site. */
+    val board: String = "",
+    val thread: Long = 0,
+) {
+    val images get() = listOfNotNull(image) + moreImages
+
+    /** The comment in pieces. Many sites write quotes in the same thread as full links, so they are told apart here. */
+    val spans: List<Span> by lazy {
+        commentSpans(commentHtml).map { span ->
+            val target = span.target
+            if (target !is ThreadLink || target.site != null || target.board != board || target.thread != thread) span
+            else span.copy(target = PostLink(target.post ?: thread))
+        }
+    }
+    val text: String by lazy { spans.joinToString("") { it.text } }
+}
 
 /** One line of a board's archive. */
 data class ArchivedThread(val number: Long, val text: String)

@@ -33,8 +33,8 @@ class BoardArchive {
 @Composable
 fun ArchivePane(theme: KurobaTheme, browser: Browser, tab: BoardTab, archive: BoardArchive) {
     val tint = Color(theme.textPrimary)
-    val code = tab.board.code
-    PaneBar(theme, "/$code/ archive", "${archive.threads.items.size} threads", onBack = { tab.archive = null }) {
+    val code = tab.board.key
+    PaneBar(theme, "${tab.board.label} archive", "${archive.threads.items.size} threads", onBack = { tab.archive = null }) {
         IconAction("search", "Search the archive", tint) { archive.search = if (archive.search == null) "" else null }
         IconAction("reload", "Refresh", tint) { browser.loadArchive(tab) }
     }
@@ -57,7 +57,7 @@ fun ArchivePane(theme: KurobaTheme, browser: Browser, tab: BoardTab, archive: Bo
             }
             Text(end, Modifier.fillMaxWidth().padding(16.dp), color = Color(theme.textHint), textAlign = TextAlign.Center)
         })) { (place, thread) ->
-            val open = browser.activeTab?.let { it.board.code == code && it.number == thread.number } == true
+            val open = browser.activeTab?.let { it.board.key == code && it.number == thread.number } == true
             val visited = browser.places.find(code, thread.number) != null
             Column(
                 Modifier.fillMaxWidth().background(if (open) Color(theme.postHighlight) else Color.Transparent)

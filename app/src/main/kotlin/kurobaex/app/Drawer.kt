@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kurobaex.core.KurobaTheme
+import kurobaex.sites.boardLabel
 
 private val WIDTH = 380.dp
 private val DELETE_SIZE = 24.dp
@@ -112,7 +113,7 @@ fun Drawer(
         val options = browser.options
         val visible = drawerEntries(browser)
         val shown = visible.filter {
-            it.title.contains(search.trim(), true) || "/${it.board}/".contains(search.trim(), true)
+            it.title.contains(search.trim(), true) || boardLabel(it.board).contains(search.trim(), true)
         }
         when {
             visible.isEmpty() && !options.drawerHistory.on -> Message(theme, "Navigation history is turned off in the menu above.")
@@ -321,7 +322,7 @@ private fun Picture(theme: KurobaTheme, browser: Browser, entry: HistoryEntity, 
         if (image != null) {
             Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            Text("/${entry.board}/", color = Color(theme.accent), maxLines = 1)
+            Text(boardLabel(entry.board), color = Color(theme.accent), maxLines = 1)
         }
     }
 }

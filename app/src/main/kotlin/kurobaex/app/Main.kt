@@ -125,7 +125,7 @@ fun main(args: Array<String>) {
             val places = Places(database.places(), scope, savedPlaces)
             val bookmarks = Bookmarks(database.bookmarks(), scope, options, savedBookmarks, savedGroups, savedPosts)
             Browser(scope, directory, options, history, places, bookmarks, Hides(database.hides(), scope, savedHides), ::save) { proxy }.also {
-                it.loadBoards()
+                it.showBoards()
                 if (options.restoreCatalog.on) it.restoreBoards()
                 if (options.restoreThread.on) it.restoreTabs()
             }

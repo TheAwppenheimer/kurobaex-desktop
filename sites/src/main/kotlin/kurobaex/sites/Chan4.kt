@@ -7,28 +7,30 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.Reader
 
-object Chan4 {
+object Chan4 : ChanSite(FOURCHAN, "https://boards.4chan.org", listOf("4chan.org", "4channel.org")) {
     /** Changed only by the build check, which must not depend on the real site. */
     var api = "https://a.4cdn.org"
 
-    var site = "https://boards.4chan.org"
+    init {
+        active = true
+    }
 
-    val boardsUrl get() = "$api/boards.json"
+    override fun boardsUrl(page: Int) = "$api/boards.json"
 
-    fun catalogUrl(board: String) = "$api/$board/catalog.json"
+    override fun catalogUrl(board: String, page: Int) = "$api/$board/catalog.json"
 
-    fun threadUrl(board: String, thread: Long) = "$api/$board/thread/$thread.json"
+    override fun threadUrl(board: String, thread: Long) = "$api/$board/thread/$thread.json"
 
-    fun pagesUrl(board: String) = "$api/$board/threads.json"
+    override fun pagesUrl(board: String) = "$api/$board/threads.json"
 
     /** A web page: 4chan has no program interface with the text of archived threads. */
-    fun archiveUrl(board: String) = "$site/$board/archive"
+    override fun archiveUrl(board: String) = "$address/$board/archive"
 
-    fun boardPage(board: String) = "$site/$board/"
+    override fun threadPage(board: String, thread: Long) = "$address/$board/thread/$thread"
 
-    fun threadPage(board: String, thread: Long) = "$site/$board/thread/$thread"
+    override fun postPage(board: String, thread: Long, post: Long) = "${threadPage(board, thread)}#p$post"
 
-    fun readBoards(source: Reader): List<Board> {
+    override fun readBoards(source: Reader): BoardsPage {
         val boards = mutableListOf<Board>()
         JsonReader(source).use { reader ->
             reader.readFields { key ->
@@ -51,11 +53,11 @@ object Chan4 {
                 }
             }
         }
-        return boards
+        return BoardsPage(boards)
     }
 
     /** The catalog is a list of pages, each with a list of threads. */
-    fun readCatalog(source: Reader, board: Board): List<Post> {
+    override fun readCatalog(source: Reader, board: Board): CatalogPage {
         val threads = mutableListOf<Post>()
         JsonReader(source).use { reader ->
             reader.readArray {
@@ -65,7 +67,7 @@ object Chan4 {
                 }
             }
         }
-        return threads
+        return CatalogPage(threads.map { it.copy(board = board.code, thread = it.number) })
     }
 
     fun readArchive(source: Reader): List<ArchivedThread> {
@@ -95,7 +97,7 @@ object Chan4 {
         return pages
     }
 
-    fun readThread(source: Reader, board: Board): List<Post> {
+    override fun readThread(source: Reader, board: Board): List<Post> {
         val posts = mutableListOf<Post>()
         JsonReader(source).use { reader ->
             reader.readFields { key ->
@@ -103,7 +105,7 @@ object Chan4 {
                 else reader.skipValue()
             }
         }
-        return posts
+        return placed(posts, board)
     }
 
     private fun readPost(reader: JsonReader, board: Board): Post? {

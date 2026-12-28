@@ -21,12 +21,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
@@ -80,7 +82,6 @@ import kotlinx.coroutines.withContext
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Board
 import kurobaex.sites.CatalogOrder
-import kurobaex.sites.Chan4
 import kurobaex.sites.Post
 import kurobaex.sites.matchesSearch
 import kurobaex.sites.sortCatalog
@@ -113,7 +114,7 @@ fun BoardBar(
             LazyRow(Modifier.weight(1f, fill = false).dragToScroll(strip, horizontal = true), strip) {
                 items(browser.boardTabs) { tab ->
                     TabHandle(
-                        theme, "/${tab.board.code}/",
+                        theme, tab.board.label,
                         active = tab == browser.activeBoard && !browser.choosingBoard && section == Section.BROWSE,
                         onClick = {
                             browser.viewer = null
@@ -172,19 +173,19 @@ fun CatalogPane(
             return@Column
         }
         val hides = browser.hides
-        val removed = tab.catalog.items.filter { hides.ofThread(board.code, it.number)?.onlyHide == false }
+        val removed = tab.catalog.items.filter { hides.ofThread(board.key, it.number)?.onlyHide == false }
         val threads = remember(tab.catalog.items, browser.order, tab.search, removed) {
             sortCatalog(tab.catalog.items - removed.toSet(), browser.order, System.currentTimeMillis() / 1000)
                 .filter { matchesSearch(it, tab.search.orEmpty()) }
         }
         tab.album?.let {
-            Album(theme, browser, it, board, null, threads, "/${board.code}/ album") { tab.album = null }
+            Album(theme, browser, it, board, null, threads, "${board.label} album") { tab.album = null }
             return@Column
         }
         CatalogBar(theme, browser, tab, view, onView)
         tab.search?.let { text ->
             OutlinedTextField(
-                text, { tab.search = it }, label = { Text("Search in /${board.code}/") }, singleLine = true,
+                text, { tab.search = it }, label = { Text("Search in ${board.label}") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
             )
         }
@@ -200,20 +201,44 @@ fun CatalogPane(
 @Composable
 private fun BoardList(theme: KurobaTheme, browser: Browser) {
     var search by remember { mutableStateOf("") }
-    PaneBar(theme, "4chan boards") {
-        IconAction("reload", "Reload the board list", Color(theme.textPrimary), onClick = browser::loadBoards)
-        if (browser.activeBoard != null) {
-            IconAction("clear", "Back to the catalog", Color(theme.textPrimary)) { browser.choosingBoard = false }
+    val site = browser.sites.current
+    val tint = Color(theme.textPrimary)
+    LaunchedEffect(site) { browser.showBoards(site) }
+    PaneBar(theme, "${site.name} boards", site.host) {
+        IconAction("reload", "Reload the board list", tint) { browser.loadBoards(site) }
+        if (browser.activeBoard != null) IconAction("clear", "Back to the catalog", tint) { browser.choosingBoard = false }
+    }
+    val strip = rememberLazyListState()
+    LazyRow(Modifier.fillMaxWidth().background(Color(theme.backSecondary)).dragToScroll(strip, horizontal = true), strip) {
+        items(browser.sites.active) { other ->
+            Text(
+                other.name, Modifier.clickable { browser.chooseSite(other) }.padding(horizontal = 12.dp, vertical = 9.dp),
+                color = if (other === site) Color(theme.accent) else tint, fontSize = 14.sp,
+            )
+        }
+        item {
+            Text(
+                "+ Add a site", Modifier.clickable { browser.showSites = true }.padding(horizontal = 12.dp, vertical = 9.dp),
+                color = Color(theme.textHint), fontSize = 14.sp,
+            )
         }
     }
     OutlinedTextField(
         search, { search = it }, label = { Text("Find a board") }, singleLine = true,
         modifier = Modifier.fillMaxWidth().padding(8.dp),
     )
-    val wanted = browser.boards.items.filter {
-        it.code.contains(search.trim(), true) || it.title.contains(search.trim(), true)
+    val text = search.trim()
+    val wanted = browser.boards.items.filter { it.code.contains(text, true) || it.title.contains(text, true) }
+    // Lists are not always complete, so any board can be opened by its code.
+    val typed = text.trim('/')
+    if (typed.isNotEmpty() && typed.none { it == '/' || it.isWhitespace() } && wanted.none { it.code.equals(typed, true) }) {
+        Text(
+            "Open /$typed/ although it is not in the list",
+            Modifier.fillMaxWidth().clickable { browser.openBoard(Board(typed, "", true, -1, site.name)) }.padding(12.dp),
+            color = Color(theme.textHint),
+        )
     }
-    Content(theme, browser, browser.boards, browser::loadBoards) {
+    Content(theme, browser, browser.boards, { browser.loadBoards(site) }) {
         ScrollingList(wanted) { item ->
             Text(
                 "/${item.code}/  ${item.title}" + if (item.workSafe) "" else "  (NSFW)",
@@ -221,6 +246,18 @@ private fun BoardList(theme: KurobaTheme, browser: Browser) {
             )
         }
     }
+}
+
+/** The end of a catalog that comes page by page. Reaching it loads the next page. */
+@Composable
+private fun CatalogEnd(theme: KurobaTheme, browser: Browser, tab: BoardTab) {
+    val waits = tab.search.isNullOrBlank() && tab.catalog.error == null
+    LaunchedEffect(tab.page, tab.catalog.loading, waits) { if (waits) browser.loadMore(tab) }
+    Text(
+        if (tab.catalog.loading) "Loading page ${tab.page + 1} of ${tab.pages}..." else "Load page ${tab.page + 1} of ${tab.pages}",
+        Modifier.fillMaxWidth().clickable { browser.loadMore(tab) }.padding(16.dp),
+        color = Color(theme.textHint), textAlign = TextAlign.Center,
+    )
 }
 
 private enum class Ask(val title: String, val hint: String, val problem: String) {
@@ -244,10 +281,10 @@ private fun CatalogBar(
     var sorting by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Ask?>(null) }
-    val page = Chan4.boardPage(tab.board.code)
+    val page = tab.board.chan.boardPage(tab.board.code)
 
     PaneBar(
-        theme, "/${tab.board.code}/  ${tab.board.title}", browser.order.title,
+        theme, "${tab.board.label}  ${tab.board.title}", browser.order.title,
         onBack = { browser.choosingBoard = true },
     ) {
         IconAction("search", "Search this board", tint) { tab.search = if (tab.search == null) "" else null }
@@ -268,7 +305,8 @@ private fun CatalogBar(
                 Entry("Open catalog/thread by any identifier") { asking = Ask.IDENTIFIER }
                 Entry("Open media (image/video) by url") { asking = Ask.MEDIA }
                 Entry("Share (copy the link)") { clipboard.setText(AnnotatedString(page)) }
-                Entry("View board archive") { browser.openArchive(tab) }
+                if (tab.board.chan.archiveUrl(tab.board.code) != null) Entry("View board archive") { browser.openArchive(tab) }
+                else MissingItem("View board archive", "only for 4chan so far")
                 Entry("View manually hidden/removed threads") { showHidden = true }
                 Entry("Top") { scope.launch { tab.scrollTo(view, 0) } }
                 Entry("Bottom") { scope.launch { tab.scrollTo(view, tab.catalog.items.lastIndex.coerceAtLeast(0)) } }
@@ -288,7 +326,7 @@ private fun CatalogBar(
         }
     }
     if (showHidden) {
-        val code = tab.board.code
+        val code = tab.board.key
         val hidden = tab.catalog.items.mapNotNull { post -> browser.hides.ofThread(code, post.number)?.let { post to it.onlyHide } }
         HiddenList(theme, "threads", hidden, { chosen -> chosen.forEach { browser.hides.remove(code, it.number, it.number) } }) {
             showHidden = false
@@ -339,10 +377,11 @@ private fun Catalog(
     val gap = Arrangement.spacedBy(6.dp)
     val size = browser.options.thumbnails.value
     val cell = (160 * size / 175).coerceAtLeast(130).dp
+    val more = tab.page < tab.pages
     val cardHeight = (170 + 130 * size / 100).dp
     when (view) {
         CatalogView.LIST ->
-            ScrollingList(threads, tab.listState) {
+            ScrollingList(threads, tab.listState, footer = if (more) ({ CatalogEnd(theme, browser, tab) }) else null) {
                 CatalogEntry(theme, browser, board, it) { CatalogRow(theme, browser, board, it, threads) { onOpen(it) } }
             }
         CatalogView.GRID -> Box(Modifier.fillMaxSize()) {
@@ -355,6 +394,7 @@ private fun Catalog(
                         CatalogCard(theme, browser, board, it, threads, Modifier.height(cardHeight)) { onOpen(it) }
                     }
                 }
+                if (more) item(span = { GridItemSpan(maxLineSpan) }) { CatalogEnd(theme, browser, tab) }
             }
             VerticalScrollbar(
                 rememberScrollbarAdapter(tab.gridState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
@@ -368,6 +408,7 @@ private fun Catalog(
             items(threads) {
                 CatalogEntry(theme, browser, board, it) { CatalogCard(theme, browser, board, it, threads, Modifier) { onOpen(it) } }
             }
+            if (more) item(span = StaggeredGridItemSpan.FullLine) { CatalogEnd(theme, browser, tab) }
         }
     }
 }
@@ -377,7 +418,7 @@ private fun Catalog(
 private fun CatalogEntry(theme: KurobaTheme, browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
     ThreadMenu(browser, board, post) {
         if (browser.isHidden(board, null, post)) {
-            HiddenLine(theme, post, removed = false) { browser.hides.remove(board.code, post.number, post.number) }
+            HiddenLine(theme, post, removed = false) { browser.hides.remove(board.key, post.number, post.number) }
         } else {
             content()
         }
@@ -456,9 +497,9 @@ private fun ThreadBar(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
     var menu by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
-    val page = Chan4.threadPage(tab.board.code, tab.number)
-    PaneBar(theme, "/${tab.board.code}/  ${tab.title}", "${tab.posts.items.size} posts") {
-        val marked = browser.bookmarks.find(tab.board.code, tab.number) != null
+    val page = tab.board.chan.threadPage(tab.board.code, tab.number)
+    PaneBar(theme, "${tab.board.label}  ${tab.title}", "${tab.posts.items.size} posts") {
+        val marked = browser.bookmarks.find(tab.board.key, tab.number) != null
         IconAction(
             if (marked) "bookmark" else "bookmark-off", if (marked) "Remove the bookmark" else "Bookmark this thread",
             if (marked) Color(theme.accent) else tint,
@@ -580,7 +621,7 @@ private fun ThreadStatus(theme: KurobaTheme, browser: Browser, tab: ThreadTab) {
         }
         if (first != null) {
             val people = if (first.uniqueIps >= 0) " / ${first.uniqueIps}P" else ""
-            add("${tab.posts.items.size - 1}R / ${tab.posts.items.drop(1).count { it.image != null }}I$people")
+            add("${tab.posts.items.size - 1}R / ${tab.posts.items.drop(1).sumOf { it.images.size }}I$people")
         }
     }
     Text(

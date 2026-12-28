@@ -31,7 +31,6 @@ import kotlinx.coroutines.sync.withLock
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
-import kurobaex.sites.commentSpans
 
 /** Threads and posts the person has hidden or removed. A hidden thread is kept as its first post. */
 class Hides(private val dao: HideDao, private val scope: CoroutineScope, saved: List<HideEntity>) {
@@ -82,7 +81,7 @@ fun HiddenLine(theme: KurobaTheme, post: Post, removed: Boolean, onShow: () -> U
 }
 
 private fun hiddenTitle(post: Post): String {
-    val text = commentSpans(post.commentHtml).joinToString("") { it.text }.replace('\n', ' ').trim()
+    val text = post.text.replace('\n', ' ').trim()
     return listOfNotNull("No.${post.number}", post.subject, text.take(120).ifEmpty { null }).joinToString("  ")
 }
 
@@ -93,7 +92,7 @@ fun HideQuestion(tab: ThreadTab, browser: Browser) {
     val action = if (onlyHide) "hide" else "remove"
     val hasReplies = tab.replies[post].orEmpty().isNotEmpty()
     fun act(withReplies: Boolean) {
-        browser.hides.put(tab.board.code, tab.number, post, PostHide(onlyHide, withReplies))
+        browser.hides.put(tab.board.key, tab.number, post, PostHide(onlyHide, withReplies))
         tab.hideQuestion = null
     }
     AlertDialog(

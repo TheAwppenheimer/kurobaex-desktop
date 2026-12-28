@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,15 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kurobaex.core.KurobaTheme
 import kurobaex.sites.Board
-import kurobaex.sites.Chan4
 import kurobaex.sites.LinkTarget
 import kurobaex.sites.Post
 import kurobaex.sites.PostHide
+import kurobaex.sites.PostImage
 import kurobaex.sites.PostLink
 import kurobaex.sites.Span
 import kurobaex.sites.SpanKind
 import kurobaex.sites.ThreadLink
-import kurobaex.sites.commentSpans
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -68,23 +70,24 @@ private val timeFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm").withZon
 @Composable
 fun ThreadMenu(browser: Browser, board: Board, post: Post, content: @Composable () -> Unit) {
     val clipboard = LocalClipboardManager.current
-    val page = Chan4.threadPage(board.code, post.number)
+    val page = board.chan.threadPage(board.code, post.number)
+    val key = board.key
     ContextMenuArea(
         items = {
-            val marked = browser.bookmarks.find(board.code, post.number) != null
+            val marked = browser.bookmarks.find(key, post.number) != null
             listOf(
                 ContextMenuItem(if (marked) "Remove the bookmark" else "Bookmark") {
-                    browser.toggleBookmark(board.code, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
+                    browser.toggleBookmark(key, post.number, threadTitle(post), post.image?.thumbnailUrl, post)
                 },
                 if (browser.isHidden(board, null, post)) {
-                    ContextMenuItem("Show again") { browser.hides.remove(board.code, post.number, post.number) }
+                    ContextMenuItem("Show again") { browser.hides.remove(key, post.number, post.number) }
                 } else {
                     ContextMenuItem("Hide") {
-                        browser.hides.put(board.code, post.number, post.number, PostHide(onlyHide = true, withReplies = false))
+                        browser.hides.put(key, post.number, post.number, PostHide(onlyHide = true, withReplies = false))
                     }
                 },
                 ContextMenuItem("Remove") {
-                    browser.hides.put(board.code, post.number, post.number, PostHide(onlyHide = false, withReplies = false))
+                    browser.hides.put(key, post.number, post.number, PostHide(onlyHide = false, withReplies = false))
                 },
                 ContextMenuItem("Open in a browser") { browser.openWebsite(page) },
                 ContextMenuItem("Copy the link") { clipboard.setText(AnnotatedString(page)) },
@@ -102,16 +105,16 @@ private fun PostMenu(browser: Browser, tab: ThreadTab, post: Post, isMine: Boole
         items = {
             listOfNotNull(
                 ContextMenuItem(if (isMine) "Unmark as my post" else "Mark as my post") {
-                    browser.bookmarks.toggleMine(tab.board.code, tab.number, post.number)
+                    browser.bookmarks.toggleMine(tab.board.key, tab.number, post.number)
                 },
                 // The first post is hidden from the catalog, together with its thread.
                 ContextMenuItem("Hide") { tab.hideQuestion = post.number to true }.takeIf { post.number != tab.number },
                 ContextMenuItem("Remove") { tab.hideQuestion = post.number to false }.takeIf { post.number != tab.number },
                 ContextMenuItem("Copy the post's text") {
-                    clipboard.setText(AnnotatedString(commentSpans(post.commentHtml).joinToString("") { it.text }))
+                    clipboard.setText(AnnotatedString(post.text))
                 },
                 ContextMenuItem("Copy the post's link") {
-                    clipboard.setText(AnnotatedString(Chan4.threadPage(tab.board.code, tab.number) + "#p${post.number}"))
+                    clipboard.setText(AnnotatedString(tab.board.chan.postPage(tab.board.code, tab.number, post.number)))
                 },
             )
         },
@@ -127,7 +130,7 @@ fun CatalogRow(theme: KurobaTheme, browser: Browser, board: Board, post: Post, a
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(10.dp).seenThread(browser, board, post),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PostThumbnail(browser, board, null, post, all, thumbnailSize(browser, post))
+        PostThumbnail(browser, board, null, post.image, all, thumbnailSize(browser, post.image))
         Column(Modifier.weight(1f)) {
             Subject(theme, post)
             Details(theme, post, inCatalog = true)
@@ -148,7 +151,7 @@ fun CatalogCard(
     onClick: () -> Unit,
 ) {
     Column(modifier.background(Color(theme.backSecondary)).clickable(onClick = onClick).padding(8.dp).seenThread(browser, board, post)) {
-        PostThumbnail(browser, board, null, post, all, Modifier.fillMaxWidth().height((130 * browser.options.thumbnails.value / 100).dp))
+        PostThumbnail(browser, board, null, post.image, all, Modifier.fillMaxWidth().height((130 * browser.options.thumbnails.value / 100).dp))
         Text(
             "R: ${post.replies}  I: ${post.imageCount}" + flags(post),
             Modifier.padding(top = 4.dp), color = Color(theme.textHint), fontSize = 12.sp,
@@ -167,10 +170,11 @@ fun ThreadPost(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post,
     tab.hidden[post.number]?.let { onlyHide ->
         return HiddenLine(theme, post, removed = !onlyHide) { browser.restore(tab, post.number) }
     }
-    val mine = browser.bookmarks.myPosts(tab.board.code, tab.number)
+    val mine = browser.bookmarks.myPosts(tab.board.key, tab.number)
     PostMenu(browser, tab, post, post.number in mine) { PostContent(theme, browser, tab, post, isFound, mine) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, post: Post, isFound: Boolean, mine: Set<Long>) {
     val marked = tab.highlighted == post.number || isFound
@@ -183,17 +187,30 @@ private fun PostContent(theme: KurobaTheme, browser: Browser, tab: ThreadTab, po
             Modifier.weight(1f).padding(10.dp).alpha(if (post.deleted) 0.55f else 1f),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PostThumbnail(browser, tab.board, tab, post, tab.posts.items, thumbnailSize(browser, post))
+            val single = post.images.size < 2
+            if (single) PostThumbnail(browser, tab.board, tab, post.image, tab.posts.items, thumbnailSize(browser, post.image))
             Column(Modifier.weight(1f)) {
                 SelectionContainer {
                     Column {
                         Subject(theme, post, tab.search)
                         Details(theme, post, inCatalog = false, isMine = post.number in mine)
+                    }
+                }
+                // Several files stand in rows above the text.
+                if (!single) {
+                    FlowRow(
+                        Modifier.padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        post.images.forEach { PostThumbnail(browser, tab.board, tab, it, tab.posts.items, thumbnailSize(browser, it, 0.75f)) }
+                    }
+                }
+                SelectionContainer {
+                    Column {
                         var revealed by remember(post) { mutableStateOf(emptySet<Int>()) }
                         val text = remember(post, theme, revealed, tab.search, mine) {
-                            val spans = commentSpans(post.commentHtml)
                             commentText(
-                                theme, spans, tab.number, revealed, mine,
+                                theme, post.spans, tab.number, revealed, mine,
                                 onReveal = { revealed = if (it in revealed) revealed - it else revealed + it },
                                 onLink = { browser.follow(tab, it) },
                             ).withFound(theme, tab.search)
@@ -267,7 +284,7 @@ private fun Details(theme: KurobaTheme, post: Post, inCatalog: Boolean, isMine: 
 
 @Composable
 private fun CatalogComment(theme: KurobaTheme, post: Post, lines: Int) {
-    val text = remember(post, theme) { commentText(theme, commentSpans(post.commentHtml), null, emptySet(), emptySet(), {}, null) }
+    val text = remember(post, theme) { commentText(theme, post.spans, null, emptySet(), emptySet(), {}, null) }
     if (text.isNotEmpty()) Text(text, maxLines = lines, overflow = TextOverflow.Ellipsis)
 }
 
@@ -291,11 +308,18 @@ private fun commentText(
             SpanKind.LINK -> SpanStyle(color = Color(theme.postLink), textDecoration = TextDecoration.Underline)
             SpanKind.SPOILER ->
                 SpanStyle(color = if (index in revealed) Color.White else Color.Black, background = Color.Black)
-        }
+            SpanKind.HEADING -> SpanStyle(color = Color(theme.accent))
+        }.merge(
+            SpanStyle(
+                fontWeight = if (span.bold) FontWeight.Bold else null,
+                fontStyle = if (span.italic) FontStyle.Italic else null,
+                textDecoration = if (span.crossed) TextDecoration.LineThrough else null,
+            ),
+        )
         val suffix = when {
             span.kind != SpanKind.QUOTE -> ""
             target is PostLink && target.post in mine -> " (You)"
-            target is PostLink && target.post == thread -> " (OP)"
+            target is PostLink && target.post == thread && !span.text.endsWith("(OP)") -> " (OP)"
             target is ThreadLink && target.thread != thread -> " \u2192"
             else -> ""
         }
@@ -315,14 +339,14 @@ private fun commentText(
 
 /** Threads that were opened before are dimmed in the catalog, as in KurobaEx. */
 private fun Modifier.seenThread(browser: Browser, board: Board, post: Post): Modifier {
-    val seen = browser.options.markSeenThreads.on && browser.places.find(board.code, post.number) != null
+    val seen = browser.options.markSeenThreads.on && browser.places.find(board.key, post.number) != null
     return if (seen) alpha(0.6f) else this
 }
 
 /** The chosen size for the longer side, and the picture's own shape. */
-private fun thumbnailSize(browser: Browser, post: Post): Modifier {
-    val longest = browser.options.thumbnails.value.toFloat()
-    val image = post.image ?: return Modifier
+private fun thumbnailSize(browser: Browser, image: PostImage?, share: Float = 1f): Modifier {
+    val longest = browser.options.thumbnails.value * share
+    if (image == null) return Modifier
     if (image.width <= 0 || image.height <= 0 || image.spoiler) return Modifier.size(longest.dp)
     val scale = longest / maxOf(image.width, image.height)
     // Very long pictures keep a side that can still be clicked.
@@ -334,11 +358,11 @@ private fun PostThumbnail(
     browser: Browser,
     board: Board,
     tab: ThreadTab?,
-    post: Post,
+    image: PostImage?,
     all: List<Post>,
     modifier: Modifier,
 ) {
-    val image = post.image ?: return
+    if (image == null) return
     val bitmap by produceState<ImageBitmap?>(null, image.thumbnailUrl) {
         value = null
         value = browser.thumbnail(image.thumbnailUrl)

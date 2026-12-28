@@ -6,6 +6,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kurobaex.core.ProxyConfig
 import kurobaex.core.ProxyType
+import kurobaex.sites.Sites
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -23,7 +24,12 @@ class SiteSession : CookieJar, Interceptor {
     private val userAgents = mutableMapOf<String, String>()
 
     @Synchronized
-    override fun loadForRequest(url: HttpUrl): List<Cookie> = cookies.filter { it.matches(url) }
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        // Some sites want to see that their rules were accepted.
+        val fixed = Sites.byHost(url.host)?.cookies.orEmpty()
+            .map { (name, value) -> Cookie.Builder().name(name).value(value).domain(url.host).build() }
+        return fixed + cookies.filter { it.matches(url) }
+    }
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = cookies.forEach(::put)
@@ -41,7 +47,10 @@ class SiteSession : CookieJar, Interceptor {
                 request.url.host == domain || request.url.host.endsWith(".$domain")
             }?.value
         }
-        return chain.proceed(if (agent == null) request else request.newBuilder().header("User-Agent", agent).build())
+        val changed = request.newBuilder()
+        if (agent != null) changed.header("User-Agent", agent)
+        Sites.byHost(request.url.host)?.takeIf { it.sendsReferer }?.let { changed.header("Referer", it.address) }
+        return chain.proceed(changed.build())
     }
 
     @Synchronized
